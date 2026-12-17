@@ -1,0 +1,22 @@
+{
+  "openAt": "auto",
+  "preLoginMinutes": 10,
+  "keepAliveSeconds": 120,
+  "dryRun": true,
+  "captchaTimeoutSeconds": 120,
+  "maxRetriesPerItem": 2,
+  "openPollSeconds": 60,
+  "courtPreference": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+  "browserChannel": "chrome",
+  "slowMo": 0,
+  "application": {
+    "teamName": "",
+    "teamYn": "N",
+    "users": 4,
+    "purpose": "테니스 운동",
+    "title": "",
+    "tel": "",
+    "memberName": "",
+    "mobileTel": ""
+  }
+}

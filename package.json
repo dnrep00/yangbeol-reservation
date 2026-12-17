@@ -1,0 +1,19 @@
+{
+  "name": "yangbeol-reservation",
+  "version": "0.1.0",
+  "description": "양벌 테니스 돔 코트 예약 도우미 (캡차는 사람이 입력)",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "check": "node src/index.js --check",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "playwright": "^1.66.0"
+  }
+}

@@ -1,0 +1,7 @@
+[
+  { "date": "2027-01-02", "start": "09:00", "courts": "any", "count": 1 },
+  { "date": "2027-01-09", "start": "09:00", "courts": "any", "count": 1 },
+  { "date": "2027-01-16", "start": "09:00", "courts": "any", "count": 1 },
+  { "date": "2027-01-23", "start": "09:00", "courts": "any", "count": 1 },
+  { "date": "2027-01-30", "start": "09:00", "courts": "any", "count": 1 }
+]
