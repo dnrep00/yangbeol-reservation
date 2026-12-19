@@ -11,17 +11,30 @@ export function createLogger(dir) {
   const stamp = fmtKST(Date.now()).replace(/[-: ]/g, '').slice(0, 14);
   const file = path.join(dir, `run-${stamp}.log`);
 
+  const listeners = [];
+
   function write(level, args) {
     const msg = args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
-    const line = `${fmtKST(Date.now())} [${level}] ${msg}`;
+    const at = Date.now();
+    const line = `${fmtKST(at)} [${level}] ${msg}`;
     if (level !== 'debug') console.log(`${COLORS[level] || ''}${line}${COLORS[level] ? RESET : ''}`);
     fs.appendFileSync(file, line + '\n');
+    if (level === 'debug') return;
+    for (const fn of listeners) {
+      try {
+        fn({ level, msg, at });
+      } catch {
+        /* 표시 실패는 무시 */
+      }
+    }
   }
 
   return {
     dir,
     file,
     stamp,
+    /** 로그 한 줄마다 호출할 함수 등록 (대시보드 전달용) */
+    listen: (fn) => listeners.push(fn),
     info: (...a) => write('info', a),
     ok: (...a) => write('ok', a),
     warn: (...a) => write('warn', a),

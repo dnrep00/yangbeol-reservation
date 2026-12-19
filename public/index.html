@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>양벌 테니스 예약</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar" id="topbar">
+  <strong class="brand">양벌 테니스 예약</strong>
+  <span id="tb-account" class="tb-item"></span>
+  <span class="tb-item">서버 시각 <b id="tb-clock" class="mono">--:--:--</b></span>
+  <span id="tb-open" class="tb-item"></span>
+  <span id="tb-remain" class="tb-item tb-right"></span>
+</header>
+<div id="conn" class="conn" hidden>서버와 연결이 끊겼습니다. 터미널 창(npm run ui)이 켜져 있는지 확인하세요. 다시 연결하는 중…</div>
+<main id="app"><p class="muted pad">불러오는 중…</p></main>
+<script src="/app.js"></script>
+</body>
+</html>

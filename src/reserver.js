@@ -1,7 +1,7 @@
 // 한 건 예약: 시간 선택 화면 → 체크 → 캡차① → 대관신청 → 신청서 입력 → 캡차② → 제출 → 확인
 import path from 'node:path';
 import { timePageUrl, findReservation } from './site.js';
-import { waitForCaptcha, clearBanner } from './captcha.js';
+import { waitForCaptcha, clearBanner, reloadCaptcha } from './captcha.js';
 import { sanitize } from './logger.js';
 import { sleep } from './time.js';
 
@@ -58,9 +58,9 @@ async function verifyByList(ctx, cand) {
 /** 사람에게 넘기고 기다린 뒤 예약 목록으로 결과를 판정 */
 async function holdForHuman(ctx, cand, reason) {
   ctx.log.warn(`예상하지 못한 상황: ${reason}`);
-  ctx.log.warn('브라우저를 그대로 두었습니다. 직접 확인/마무리한 뒤 터미널에서 Enter를 누르세요.');
+  ctx.log.warn(ctx.ui ? '브라우저를 그대로 두었습니다. 직접 확인/마무리한 뒤 대시보드에서 [계속]을 누르세요.' : '브라우저를 그대로 두었습니다. 직접 확인/마무리한 뒤 터미널에서 Enter를 누르세요.');
   process.stdout.write('\x07');
-  await ctx.term.nextLine();
+  await ctx.term.nextLine(reason);
   const found = await verifyByList(ctx, cand);
   if (found) return { status: 'success', rentNo: found.rent_no, state: found.state_nm, message: '사람이 마무리 (예약 목록에서 확인)' };
   return { status: 'unknown', message: reason };
@@ -75,6 +75,7 @@ async function selectSlots(page, timeNos, dialogs) {
   await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
   const since = dialogs.length;
   const loc = (tn) => page.locator(`input[name="time"][value^="${tn};"]`);
+  let lastErr = '';
   for (let attempt = 0; attempt < 8; attempt++) {
     for (const tn of timeNos) {
       const cb = loc(tn);
@@ -83,7 +84,11 @@ async function selectSlots(page, timeNos, dialogs) {
         return { status: 'taken', message: `회차 ${tn} 선택 불가 (이미 예약됨)` };
       }
       if (await cb.isDisabled().catch(() => false)) return { status: 'taken', message: `회차 ${tn} 선택 불가 (이미 예약됨)` };
-      if (!(await cb.isChecked().catch(() => false))) await cb.click({ timeout: 3000 }).catch(() => {});
+      if (!(await cb.isChecked().catch(() => false))) {
+        await cb.click({ timeout: 3000 }).catch((e) => {
+          lastErr = String(e.message || e).split('\n').find((l) => /intercepts|not visible|not stable|outside|Timeout/.test(l)) || String(e.message || e).split('\n')[0];
+        });
+      }
     }
     await sleep(200);
     if (dialogs.length > since) return { status: 'rejected', message: dialogs[dialogs.length - 1].message };
@@ -91,7 +96,20 @@ async function selectSlots(page, timeNos, dialogs) {
     if (states.every(Boolean)) return { status: 'ok' };
     await sleep(300);
   }
-  return { status: 'error', message: '시간 체크박스를 선택하지 못했습니다' };
+  // 원인 파악용: 체크박스 위에 무엇이 덮여 있는지
+  const cover = await loc(timeNos[0])
+    .evaluate((el) => {
+      el.scrollIntoView({ block: 'center' });
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      if (!top || top === el) return `덮인 것 없음 (checked=${el.checked})`;
+      const desc = (n) => `${n.tagName.toLowerCase()}${n.id ? '#' + n.id : ''}${n.className && typeof n.className === 'string' ? '.' + n.className.trim().split(/\s+/).join('.') : ''}`;
+      const chain = [];
+      for (let n = top; n && n !== document.body && chain.length < 4; n = n.parentElement) chain.push(desc(n));
+      return `덮은 요소: ${chain.join(' < ')}`;
+    })
+    .catch((e) => `확인 실패: ${String(e.message).split('\n')[0]}`);
+  return { status: 'error', message: `시간 체크박스를 선택하지 못했습니다 (${lastErr || '클릭 오류 없음'}; ${cover})` };
 }
 
 async function fillApplication(page, app) {
@@ -159,12 +177,14 @@ export async function reserveOne(ctx, cand, label) {
     const logged = await page.evaluate(() => typeof window.MEM_NO !== 'undefined' && !!window.MEM_NO);
     if (!logged) return { status: 'relogin', message: '로그인이 풀렸습니다' };
 
+    ctx.step?.('check');
     const sel = await selectSlots(page, cand.timeNos, dialogs);
     if (sel.status !== 'ok') return sel;
 
-    if (attempt > 1) await page.locator('button.process_captcha_reload').first().click().catch(() => {});
-    const c = await waitForCaptcha({ page, hook: ctx.hook, term: ctx.term, label: `${label} [캡차①]`, timeoutMs, log });
-    if (!c.ok) return { status: 'timeout', message: '캡차① 입력 시간 초과' };
+    if (attempt > 1) await reloadCaptcha(page);
+    ctx.step?.('captcha1');
+    const c = await waitForCaptcha({ page, hook: ctx.hook, term: ctx.term, label: `${label} [캡차①]`, timeoutMs, log, ui: ctx.ui, signal: ctx.signal });
+    if (!c.ok) return c.reason === 'stopped' ? { status: 'stopped', message: '중지됨' } : { status: 'timeout', message: '캡차① 입력 시간 초과' };
 
     const since = c.source === 'navigated' ? dialogs.length - 1 : dialogs.length;
     if (c.source !== 'navigated') await page.locator('button.action_application').first().click();
@@ -195,6 +215,7 @@ export async function reserveOne(ctx, cand, label) {
   if (!reachedForm) return { status: 'rejected', message: '캡차① 재시도 횟수 초과' };
 
   // ── 2단계: 신청서 자동 입력 ──
+  ctx.step?.('form');
   const { memName } = await fillApplication(page, settings.application);
   secrets = [memName, settings.application.teamName].filter(Boolean);
   const vf = await verifyForm(page, cand);
@@ -213,9 +234,10 @@ export async function reserveOne(ctx, cand, label) {
 
   // ── 3단계: 캡차② → 제출 ──
   for (let attempt = 1; attempt <= maxTries; attempt++) {
-    if (attempt > 1) await page.locator('button.process_captcha_reload').first().click().catch(() => {});
-    const c = await waitForCaptcha({ page, hook: ctx.hook, term: ctx.term, label: `${label} [캡차② — Enter 시 제출]`, timeoutMs, log });
-    if (!c.ok) return { status: 'timeout', message: '캡차② 입력 시간 초과' };
+    if (attempt > 1) await reloadCaptcha(page);
+    ctx.step?.('captcha2');
+    const c = await waitForCaptcha({ page, hook: ctx.hook, term: ctx.term, label: `${label} [캡차② — Enter 시 제출]`, timeoutMs, log, ui: ctx.ui, signal: ctx.signal });
+    if (!c.ok) return c.reason === 'stopped' ? { status: 'stopped', message: '중지됨' } : { status: 'timeout', message: '캡차② 입력 시간 초과' };
 
     const since = c.source === 'navigated' ? Math.max(0, dialogs.length - 1) : dialogs.length;
     if (c.source !== 'navigated') await page.locator('form#writeForm button[type="submit"]').first().click();

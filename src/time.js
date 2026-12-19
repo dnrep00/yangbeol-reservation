@@ -50,4 +50,27 @@ export function openedMonth(openAtMs) {
   return `${y}-${p2(m)}`;
 }
 
+/** KST 날짜 문자열 "YYYY-MM-DD" */
+export function kstDate(ms) {
+  const p = kstParts(ms);
+  return `${p.y}-${p2(p.m)}-${p2(p.d)}`;
+}
+
+/** "YYYY-MM"에 n달 더하기 */
+export function addMonths(ym, n) {
+  const [y, m] = ym.split('-').map(Number);
+  const t = y * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${p2((t % 12) + 1)}`;
+}
+
+/**
+ * 지금 시점의 예약 달력 정보.
+ * nextOpenAt: 다음 오픈 시각, targetMonth: 그때 열리는 달, openMonth: 이미 열려 있는 마지막 달
+ */
+export function bookingWindow(nowMs, openAt = 'auto') {
+  const nextOpenAt = computeOpenAt(openAt, nowMs);
+  const targetMonth = openedMonth(nextOpenAt);
+  return { now: nowMs, today: kstDate(nowMs), nextOpenAt, targetMonth, openMonth: addMonths(targetMonth, -1) };
+}
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));

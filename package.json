@@ -10,6 +10,7 @@
   },
   "scripts": {
     "start": "node src/index.js",
+    "ui": "node src/ui-server.js",
     "check": "node src/index.js --check",
     "test": "node --test \"test/*.test.js\""
   },

@@ -43,9 +43,10 @@ export async function measureServerOffset(api, log) {
 export const serverNow = (offset) => Date.now() + offset;
 
 /** 서버 기준 targetMs까지 대기하며 남은 시간을 표시 */
-export async function sleepUntil(targetMs, offset, { log, label = '대기', quiet = false } = {}) {
+export async function sleepUntil(targetMs, offset, { log, label = '대기', quiet = false, signal } = {}) {
   let lastPrint = 0;
   for (;;) {
+    if (signal?.aborted) return;
     const remain = targetMs - serverNow(offset);
     if (remain <= 0) return;
     const now = Date.now();
@@ -63,10 +64,11 @@ export async function sleepUntil(targetMs, offset, { log, label = '대기', quie
  * 오픈 확인: 요청 날짜의 달력 상태가 "예약불가"가 아니게 될 때까지 짧게 반복 조회.
  * (오픈 전에는 state_nm "예약불가", 시간표는 이미 use_yn N으로 보이므로 시간표로는 판단 불가)
  */
-export async function waitForOpen(api, date, { log, maxSeconds = 60, place = '25' }) {
+export async function waitForOpen(api, date, { log, maxSeconds = 60, place = '25', signal }) {
   const end = Date.now() + maxSeconds * 1000;
   let n = 0;
   while (Date.now() < end) {
+    if (signal?.aborted) return false;
     n++;
     try {
       const rows = await api.monthState(date, place);

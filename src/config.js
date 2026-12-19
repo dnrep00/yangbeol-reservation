@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { COURTS } from './site.js';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CONFIG_DIR = path.join(ROOT, 'config');
+export const CONFIG_DIR = path.join(ROOT, 'config');
 
 export const DEFAULT_SETTINGS = {
   openAt: 'auto',
@@ -119,8 +119,10 @@ export function normalizeRequests(list, courtPreference) {
     const courtsAny = item.courts === undefined || item.courts === 'any';
     if (courtsAny) courts = [...courtPreference];
     else {
-      courts = toArray(item.courts).map(Number);
-      if (courts.some((c) => !COURTS.includes(c))) throw new ConfigError(`${where}: 코트 번호는 1~12 입니다`);
+      courts = [...new Set(toArray(item.courts).map(Number))];
+      if (courts.length === 0 || courts.some((c) => !COURTS.includes(c))) throw new ConfigError(`${where}: 코트 번호는 1~12 입니다`);
+      // 지정한 코트가 다 차면 나머지 코트도 시도
+      if (item.courtsFallback) courts.push(...COURTS.filter((c) => !courts.includes(c)));
     }
 
     const count = item.count === undefined ? 1 : Number(item.count);
@@ -135,7 +137,7 @@ export function normalizeRequests(list, courtPreference) {
   return out;
 }
 
-function validateSettings(s) {
+export function validateSettings(s) {
   const err = (m) => { throw new ConfigError(`settings.json: ${m}`); };
   if (s.openAt !== 'auto' && Number.isNaN(Date.parse(s.openAt))) err('openAt은 "auto" 또는 날짜시각 문자열');
   for (const k of ['preLoginMinutes', 'keepAliveSeconds', 'captchaTimeoutSeconds', 'maxRetriesPerItem', 'openPollSeconds', 'slowMo']) {
@@ -150,16 +152,35 @@ function validateSettings(s) {
   if (!a.purpose || String(a.purpose).length > 50) err('application.purpose는 1~50자');
 }
 
-export function loadConfig(argv = process.argv.slice(2)) {
-  const args = parseArgs(argv);
-  if (args.help) return { args };
+/** settings.json 파일 내용 그대로 (없으면 빈 객체) */
+export const readSettingsFile = () => readJson(path.join(CONFIG_DIR, 'settings.json'), { required: false }) || {};
+/** requests.json 파일 내용 그대로 (없으면 빈 배열) */
+export const readRequestsFile = () => readJson(path.join(CONFIG_DIR, 'requests.json'), { required: false }) || [];
 
-  const fileSettings = readJson(path.join(CONFIG_DIR, 'settings.json'), { required: false }) || {};
-  const settings = {
+export function mergeSettings(fileSettings) {
+  return {
     ...DEFAULT_SETTINGS,
     ...fileSettings,
     application: { ...DEFAULT_SETTINGS.application, ...(fileSettings.application || {}) },
   };
+}
+
+/** 계정 정보가 있는지만 확인한다 (값은 밖으로 넘기지 않는다) */
+export function hasAccount() {
+  if (process.env.YB_USER_ID && process.env.YB_PASSWORD) return true;
+  try {
+    const a = readJson(path.join(CONFIG_DIR, 'account.json'), { required: false });
+    return !!(a && a.userId && a.password);
+  } catch {
+    return false;
+  }
+}
+
+export function loadConfig(argv = process.argv.slice(2)) {
+  const args = parseArgs(argv);
+  if (args.help) return { args };
+
+  const settings = mergeSettings(readSettingsFile());
   if (args.dryRun !== undefined) settings.dryRun = args.dryRun;
   if (args.at) settings.openAt = args.at;
   validateSettings(settings);

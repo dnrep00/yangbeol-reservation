@@ -104,24 +104,79 @@ export const clearBanner = (page) =>
   page.evaluate(() => document.getElementById('__yb_banner')?.remove()).catch(() => {});
 
 /**
+ * 캡차 그림을 base64 PNG로 꺼낸다 (대시보드에 보여 주기 위해).
+ * 창이 뒤에 있거나 최소화돼도 되도록 화면 캡처 대신 canvas로 복사한다.
+ */
+export async function captchaImage(page) {
+  return page
+    .evaluate(async () => {
+      const img = document.getElementById('captcha_string_image');
+      if (!img) return null;
+      if (!img.complete || !img.naturalWidth) {
+        await new Promise((r) => {
+          img.addEventListener('load', r, { once: true });
+          img.addEventListener('error', r, { once: true });
+          setTimeout(r, 3000);
+        });
+      }
+      if (!img.naturalWidth) return null;
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      return c.toDataURL('image/png');
+    })
+    .catch(() => null);
+}
+
+/** 사이트의 캡차 새로고침 버튼을 누르고 새 그림이 뜰 때까지 기다린다 */
+export async function reloadCaptcha(page) {
+  const before = await page.locator('#captcha_string_image').first().getAttribute('src').catch(() => '');
+  await page.locator('button.process_captcha_reload').first().click().catch(() => {});
+  const end = Date.now() + 3000;
+  while (Date.now() < end) {
+    const now = await page.locator('#captcha_string_image').first().getAttribute('src').catch(() => '');
+    if (now && now !== before) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await page.locator('#captcha').first().fill('').catch(() => {});
+}
+
+/**
  * 캡차 입력을 기다린다.
  * 사람이 브라우저 입력란에서 Enter → 즉시 반환.
- * 백업: 터미널에서 Enter (입력란에 값이 있을 때만).
- * @returns {Promise<{ok:boolean, reason?:string}>}
+ * ui가 있으면 대시보드에 캡차 그림을 보내고, 대시보드에서 입력한 값을 입력란에 넣는다.
+ * ui가 없으면 백업으로 터미널 Enter (입력란에 값이 있을 때만).
+ * @returns {Promise<{ok:boolean, reason?:string, source?:string}>}
  */
-export async function waitForCaptcha({ page, hook, term, label, timeoutMs, log }) {
+export async function waitForCaptcha({ page, hook, term, label, timeoutMs, log, ui, signal }) {
   const input = page.locator('#captcha').first();
   await input.waitFor({ state: 'visible', timeout: 10000 });
-  await page.bringToFront().catch(() => {});
+  if (!ui) await page.bringToFront().catch(() => {});
   await input.scrollIntoViewIfNeeded().catch(() => {});
   await input.fill('').catch(() => {});
   await input.focus().catch(() => {});
   await showBanner(page, `${label} — 캡차 입력 후 Enter (또는 [확인])`);
   process.stdout.write('\x07');
-  log.step(`${label} → 브라우저에서 캡차를 입력하고 Enter 또는 [확인] (터미널 Enter도 가능)`);
+  log.step(
+    ui
+      ? `${label} → 대시보드(또는 브라우저)에서 캡차를 입력하고 Enter`
+      : `${label} → 브라우저에서 캡차를 입력하고 Enter 또는 [확인] (터미널 Enter도 가능)`,
+  );
+  if (signal?.aborted) return { ok: false, reason: 'stopped' };
+
+  let sending = Promise.resolve();
+  const sendImage = () => {
+    sending = sending.then(async () => {
+      const image = await captchaImage(page);
+      if (!done) ui.showCaptcha({ label, image });
+    });
+    return sending;
+  };
+  let done = false;
+  if (ui) await sendImage();
 
   return new Promise((resolve) => {
-    let done = false;
     let linePromise;
     const finish = (r) => {
       if (done) return;
@@ -129,10 +184,33 @@ export async function waitForCaptcha({ page, hook, term, label, timeoutMs, log }
       clearTimeout(timer);
       hook.off('enter', onEnter);
       page.off('framenavigated', onNav);
+      if (ui) {
+        ui.off('submit', onSubmit);
+        ui.off('refresh', onRefresh);
+        ui.clearCaptcha();
+      }
+      signal?.off?.('abort', onAbort);
       linePromise?.cancel?.();
       clearBanner(page);
       resolve(r);
     };
+    const onAbort = () => finish({ ok: false, reason: 'stopped' });
+    signal?.on?.('abort', onAbort);
+    const onSubmit = async (value) => {
+      const v = String(value || '').trim();
+      if (!v || done) return;
+      await input.fill(v).catch(() => {});
+      finish({ ok: true, source: 'ui' });
+    };
+    const onRefresh = async () => {
+      if (done) return;
+      await reloadCaptcha(page);
+      if (!done) await sendImage();
+    };
+    if (ui) {
+      ui.on('submit', onSubmit);
+      ui.on('refresh', onRefresh);
+    }
     const onEnter = () => finish({ ok: true, source: 'browser' });
     hook.on('enter', onEnter);
     // 사람이 사이트 버튼([대관신청]/[시설예약신청])을 직접 눌러 화면이 바뀐 경우
@@ -156,7 +234,7 @@ export async function waitForCaptcha({ page, hook, term, label, timeoutMs, log }
         }
       });
     };
-    listenTerminal();
+    if (!ui) listenTerminal();
 
     const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), timeoutMs);
   });
