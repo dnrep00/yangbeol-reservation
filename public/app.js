@@ -403,7 +403,7 @@ function renderRun() {
     ? `<section class="card countdown">
         <div class="muted small">오픈 ${e.openAt ? fmtMD(e.openAt) : ''} · 사전 로그인 ${e.loginAt ? fmtClock(e.loginAt).slice(0, 5) : ''}</div>
         <div class="big" id="cd-remain">--:--:--</div>
-        <div class="muted small">이 창과 터미널(npm run ui)을 닫지 말고, 컴퓨터가 절전 모드로 들어가지 않게 해 두세요.</div>
+        <div class="muted small">이 창과 검은 창(run.cmd 또는 npm run ui)을 닫지 말고, 컴퓨터가 절전 모드로 들어가지 않게 해 두세요.</div>
       </section>`
     : '';
   return `
@@ -506,7 +506,7 @@ function renderDone() {
   return `
   <div class="statusbar ${e.status === 'stopped' ? '' : 'running'}">
     <strong>${e.status === 'stopped' ? '중지됨' : '끝났습니다'}</strong>
-    <span>성공 ${ok.length} / ${rows.length}</span>
+    <span>${e.dryRun ? `시험 완료 ${rows.filter((r) => r.status === 'dry-run').length} / ${rows.length}` : `성공 ${ok.length} / ${rows.length}`}</span>
     <span>${e.dryRun ? '시험 실행 (제출 안 함)' : '실제 제출'}</span>
   </div>
   <section class="card">

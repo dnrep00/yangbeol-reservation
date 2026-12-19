@@ -12,7 +12,8 @@
     "start": "node src/index.js",
     "ui": "node src/ui-server.js",
     "check": "node src/index.js --check",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test \"test/*.test.js\"",
+    "manual:images": "node scripts/capture-manual.mjs"
   },
   "dependencies": {
     "playwright": "^1.66.0"
