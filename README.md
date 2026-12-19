@@ -19,8 +19,7 @@ Windows 10/11 기준입니다. 아래 명령은 모두 **PowerShell**(시작 메
 | 프로그램 | 용도 | 설치 명령 |
 |---|---|---|
 | Node.js (20 이상) | 프로그램 실행 | `winget install OpenJS.NodeJS.LTS` |
-| Git | GitHub에서 코드 받기 | `winget install Git.Git` |
-| GitHub CLI | 비공개 저장소 로그인 | `winget install GitHub.cli` |
+| Git | GitHub에서 코드 받기·업데이트 (ZIP으로 받을 거면 없어도 됨) | `winget install Git.Git` |
 | Google Chrome | 예약용 브라우저 (없으면 Edge 사용) | 보통 이미 설치됨 |
 
 설치가 끝나면 **PowerShell 창을 닫고 새로 엽니다.** (새 창이어야 방금 설치한 명령이 인식됩니다.) 제대로 됐는지 확인:
@@ -35,15 +34,11 @@ git --version
 
 `v20` 이상과 git 버전이 나오면 됩니다.
 
-### 1-2. GitHub 로그인 (비공개 저장소라 필요)
+### 1-2. 코드 받기
 
-```powershell
-gh auth login
-```
+공개 저장소라 **GitHub 로그인 없이** 받을 수 있습니다.
 
-질문이 나오면 차례로 **GitHub.com → HTTPS → Yes(git 인증에 사용) → Login with a web browser**를 고르고, 화면에 나온 코드를 브라우저에 입력해 저장소 주인 계정(dnrep00)으로 로그인합니다.
-
-### 1-3. 코드 받기
+**방법 A: Git으로 받기 (권장, 업데이트가 쉬움)**
 
 원하는 폴더로 이동한 뒤 받습니다. 아래는 `C:\dev`에 받는 예입니다.
 
@@ -63,7 +58,15 @@ git clone https://github.com/dnrep00/yangbeol-reservation.git
 cd yangbeol-reservation
 ```
 
-### 1-4. 필요한 부품 설치
+**방법 B: ZIP으로 받기 (Git 없이)**
+
+1. https://github.com/dnrep00/yangbeol-reservation 에서 초록색 **Code** 버튼 → **Download ZIP**을 누릅니다.
+2. 받은 ZIP을 원하는 곳(예: `C:\dev`)에 압축을 풉니다. 폴더 이름이 `yangbeol-reservation-main`이 됩니다.
+3. PowerShell에서 그 폴더로 이동합니다: `cd C:\dev\yangbeol-reservation-main`
+
+> 이 README의 명령에 나오는 `C:\dev\yangbeol-reservation`은 실제로 받은 폴더 경로로 바꿔서 쓰세요.
+
+### 1-3. 필요한 부품 설치
 
 ```powershell
 npm install
@@ -71,7 +74,7 @@ npm install
 
 PC에 설치된 Chrome을 쓰기 때문에 브라우저를 따로 내려받지 않습니다.
 
-### 1-5. 계정 파일 만들기
+### 1-4. 계정 파일 만들기
 
 ```powershell
 copy config\account.example.json config\account.json
@@ -89,7 +92,7 @@ notepad config\account.json
 
 > 이 파일은 GitHub에 올라가지 않습니다(`.gitignore`). 그래서 **PC마다 직접 만들어야 합니다.** 사이트 비밀번호를 바꾸면 각 PC의 이 파일도 고쳐야 합니다.
 
-### 1-6. 설치 확인
+### 1-5. 설치 확인
 
 ```powershell
 npm test
@@ -101,16 +104,16 @@ npm test
 
 | 폴더/파일 | 내용 | 새 PC에서 |
 |---|---|---|
-| `config\account.json` | 아이디·비밀번호 | 1-5에서 직접 만듦 |
-| `node_modules\` | 설치된 부품 | 1-4 `npm install`로 생김 |
+| `config\account.json` | 아이디·비밀번호 | 1-4에서 직접 만듦 |
+| `node_modules\` | 설치된 부품 | 1-3 `npm install`로 생김 |
 | `.auth\` | 예약용 Chrome 프로필 | 처음 실행할 때 자동으로 생김 |
 | `logs\` | 실행 기록, 결과, 스크린샷 | 실행하면 자동으로 생김 |
 
-예약 목록(`config\requests.json`)과 설정(`config\settings.json`)은 GitHub에 함께 올라가므로, 받은 뒤 대시보드에서 필요한 대로 고치면 됩니다.
+예약 목록(`config\requests.json`)과 설정(`config\settings.json`)은 저장소에 예시 값으로 들어 있습니다. 받은 뒤 대시보드에서 자기 날짜·코트로 바꿔 저장하면 됩니다.
 
 ### 최신 코드로 업데이트
 
-이미 설치한 PC에서 바뀐 코드를 받을 때:
+Git으로 받았다면, 이미 설치한 PC에서 바뀐 코드를 받을 때:
 
 ```powershell
 cd C:\dev\yangbeol-reservation
@@ -123,6 +126,8 @@ git pull
 ```powershell
 npm install
 ```
+
+`git pull`이 "로컬 변경 사항" 때문에 안 되면, 대시보드에서 저장한 예약 목록·설정이 바뀌어서입니다. `git stash` → `git pull` → `git stash pop` 순서로 실행하면 내 설정을 유지한 채 업데이트됩니다. ZIP으로 받았다면 새 ZIP을 받아 풀고, 예전 폴더의 `config\account.json`, `config\requests.json`, `config\settings.json`을 새 폴더로 복사합니다.
 
 > 두 PC에서 동시에 예약을 돌리지 마세요. 같은 계정으로 두 곳에서 로그인하면 서로의 세션이 끊길 수 있습니다.
 
@@ -292,6 +297,13 @@ npm start -- --now --submit --req "2027-01-09 07:00 any"
 | 캡차 시간 초과 | 캡차를 120초 안에 입력하지 않아 그 건을 건너뛴 것입니다. [지금 예약 시작]으로 다시 시도할 수 있습니다. |
 
 ---
+
+## 사용할 때 주의
+
+- 본인 계정으로, 본인이 실제로 이용할 예약에만 쓰세요. 캡차는 반드시 사람이 직접 입력합니다.
+- 예약 사이트의 이용 규정을 지켜 주세요. 사이트 화면이나 규정이 바뀌면 프로그램이 동작하지 않을 수 있습니다.
+- 아이디·비밀번호가 든 `config\account.json`은 절대 다른 사람과 공유하거나 GitHub에 올리지 마세요(기본으로 제외되어 있음).
+- 이 프로그램을 써서 생긴 결과에 대한 책임은 사용자에게 있습니다.
 
 ## 지키는 원칙
 
