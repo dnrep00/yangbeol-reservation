@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         양벌 테니스 예약 도우미 (시험판)
 // @namespace    https://github.com/dnrep00/yangbeol-reservation
-// @version      0.1.2
-// @description  예약 사이트에서 시간 체크와 신청서 입력을 도와줍니다. 시험판은 제출하지 않습니다.
+// @version      0.2.1
+// @description  예약 사이트에서 빈 코트 찾기, 시간 체크, 신청서 입력을 도와줍니다. 캡차와 제출은 사람이 합니다.
 // @match        https://gjcenter.gjcs.or.kr/*
 // @run-at       document-end
 // @grant        none
@@ -14,13 +14,15 @@
 // - 캡차는 사람이 직접 입력한다. 자동으로 풀지 않는다.
 // - 아이디/비밀번호를 읽거나 저장하지 않는다. 로그인은 사람이 사이트에서 직접 한다.
 // - 저장하는 것은 예약 희망 목록과 인원·목적뿐이고, 이 브라우저 안에만 남는다.
-// - 시험판: 도우미가 연 신청서의 제출을 막는다.
+// - 제출은 사람이 캡차를 넣고 버튼을 눌렀을 때만 한 번 한다. 결과가 불확실하면 다시 제출하지 않고 예약 목록부터 확인한다.
+// - 시험 모드에서는 도우미가 연 신청서의 제출을 막는다.
+// - @name은 바꾸지 않는다. Userscripts 앱이 이름으로 같은 스크립트인지 판단한다.
 (function () {
   'use strict';
   if (window.top !== window.self || window.__ybHelper) return;
   window.__ybHelper = true;
 
-  const VERSION = '0.1.2';
+  const VERSION = '0.2.1';
   const CENTER = 'GJCS03';
   const PART = '10';
   const RENT_TYPE = '1001';
@@ -46,6 +48,8 @@
   };
 
   // ── 유틸 ──
+  /** 화면 다시 읽기. reload()는 제출 결과 화면에서 신청을 한 번 더 보낼 수 있어 쓰지 않는다 */
+  const refresh = () => location.replace(location.pathname + location.search);
   const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const DOW = ['일', '월', '화', '수', '목', '금', '토'];
@@ -54,7 +58,19 @@
   const placeOf = (court) => String(24 + court);
   const keyOf = (date, court, no) => `${date}|${court}|${no}`;
   const shortName = (n) => String(n).replace('(주말)', '');
-  const todayKst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const KST = 9 * 3600e3;
+  const todayKst = () => new Date(Date.now() + KST).toISOString().slice(0, 10);
+
+  /** 다음 오픈(매월 18일 09:00 KST)과 그때 열리는 달("YYYY-MM") */
+  function nextOpening() {
+    const d = new Date(Date.now() + KST);
+    const at = (m) => Date.UTC(d.getUTCFullYear(), m, 18, 9) - KST;
+    let m = d.getUTCMonth();
+    if (Date.now() >= at(m)) m++;
+    return { openAt: at(m), month: new Date(Date.UTC(d.getUTCFullYear(), m + 1, 1)).toISOString().slice(0, 7) };
+  }
+  const isPending = (date) => date.slice(0, 7) === nextOpening().month;
+  const openLabel = (ms) => `${dateLabel(new Date(ms + KST).toISOString().slice(0, 10))} 09:00`;
 
   // ── 조회 (사이트가 화면을 그릴 때 쓰는 조회 주소와 같다) ──
   async function getJson(path) {
@@ -81,6 +97,48 @@
   const dayState = async (date) =>
     (await getJson(`/rest/facilities/place_month_state_list?${query(date, 1)}`)).find((r) => r.date === date)?.state_nm || '';
 
+  /** 사이트가 화면에 넣어 둔 회원번호. 예약 목록 조회에만 쓰고 저장하지 않는다 */
+  const MEM_RE = /\bMEM_NO\s*=\s*['"]([^'"]+)['"]/;
+  async function memNo() {
+    const here = String(window.MEM_NO || '') || [...document.scripts].map((x) => MEM_RE.exec(x.textContent)?.[1]).find(Boolean) || document.querySelector('#writeForm [name="mem_no"]')?.value;
+    if (here) return here;
+    // 오류 화면처럼 회원번호가 없는 곳에서는 예약 화면을 불러와 찾는다
+    const res = await fetch(HOME, { credentials: 'same-origin', cache: 'no-store' });
+    return MEM_RE.exec(await res.text())?.[1] || '';
+  }
+  /** 내 예약 목록 (취소된 것 제외). 조회할 수 없으면 오류를 낸다 */
+  async function myRents() {
+    const no = await memNo();
+    if (!no) throw new Error('회원번호를 찾지 못함');
+    const q = new URLSearchParams({ company_code: CENTER, mem_no: no, type: '', page: '1', page_size: '50', call_date: String(Date.now()) });
+    const r = await getJson(`/rest/facilities/rent_list?${q}`);
+    if (!Array.isArray(r.result_values)) throw new Error('예약 목록 형식이 다름');
+    return r.result_values.filter((v) => v.state_cd !== '40');
+  }
+  const sameRent = (v, c, start) => v.rent_date === c.date && String(v.place_cd) === placeOf(c.court) && String(v.rent_time || '').startsWith(start);
+
+  /** 서버 시각 - 기기 시각(ms). Date 헤더의 초가 바뀌는 순간을 잡는다 */
+  async function serverOffset() {
+    let prev = null;
+    let rough = 0;
+    for (let i = 0; i < 40; i++) {
+      const t0 = Date.now();
+      try {
+        const res = await fetch(`/tools/check_login.jsp?_=${t0}`, { credentials: 'same-origin', cache: 'no-store' });
+        const sec = Date.parse(res.headers.get('Date'));
+        if (Number.isNaN(sec)) return 0;
+        const mid = (t0 + Date.now()) / 2;
+        if (prev && sec > prev.sec) return Math.round(sec - (prev.mid + mid) / 2);
+        prev = { sec, mid };
+        rough = Math.round(sec + 500 - mid);
+      } catch {
+        await sleep(200);
+      }
+      await sleep(40);
+    }
+    return rough;
+  }
+
   const timeUrl = (c) =>
     `/fmcs/3?facilities_type=T&base_date=${compact(c.date)}&rent_type=${RENT_TYPE}&center=${CENTER}&part=${PART}&place=${placeOf(c.court)}`;
 
@@ -99,21 +157,30 @@
   function classify(m) {
     if (/로그인/.test(m)) return 'login';
     if (/자동입력|입력문자|방지 문|보안문자/.test(m)) return 'captcha';
-    if (/초과|한도|횟수|제한|이미.*신청/.test(m)) return 'limit';
+    if (/초과|한도|횟수|제한/.test(m)) return 'limit';
+    if (/입력하세요|선택하세요|동의하세요|연속된 시간|신청시간이 없습니다|오류가 발생|잠시/.test(m)) return 'check';
     return 'rejected';
   }
 
-  // ── 시험판 안전장치: 도우미가 연 신청서는 제출하지 못하게 막는다 ──
+  // ── 시험 모드 안전장치: 도우미가 연 신청서는 제출하지 못하게 막는다 ──
   const isWritePage = () => new URLSearchParams(location.search).get('action') === 'write';
-  const isGuarded = () => isWritePage() && (!!run || sessionStorage.getItem('ybm_form') === location.href);
+  const isReal = () => run?.mode === 'real';
+  const isGuarded = () => isWritePage() && ((!!run && !isReal()) || sessionStorage.getItem('ybm_form') === location.href);
   const blockSubmit = (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
-    toast('시험판이라 제출을 막았습니다.');
+    toast('시험 모드라 제출을 막았습니다.');
   };
   window.addEventListener('submit', (e) => isGuarded() && e.target.id === 'writeForm' && blockSubmit(e), true);
   window.addEventListener('click', (e) => {
-    if (isGuarded() && e.target.closest?.('#writeForm button[type="submit"], #writeForm input[type="submit"], #writeForm input[type="image"]')) blockSubmit(e);
+    if (!e.target.closest?.('#writeForm button[type="submit"], #writeForm input[type="submit"], #writeForm input[type="image"]')) return;
+    if (isGuarded()) return blockSubmit(e);
+    // 실제 예약 중에 사이트의 [시설예약신청]을 직접 눌러도 도우미의 제출 순서를 따른다
+    if (e.isTrusted && isReal() && run.status === 'running' && isWritePage()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      submitForm();
+    }
   }, true);
 
   // ── 화면 (사이트 CSS와 섞이지 않게 shadow DOM 사용) ──
@@ -144,6 +211,7 @@
     input[type=number]{width:72px}
     .li{display:flex;gap:8px;align-items:center;border-top:1px solid #e2e2e2;padding:7px 0}
     .mut{color:#5c5c5c;font-size:13px}.err{color:#a52222}.tag{display:inline-block;white-space:nowrap;background:#fff3d6;color:#7a5200;border-radius:6px;padding:2px 7px;font-size:12px}
+    button:disabled{opacity:.45}
     .big{font-size:32px;font-weight:600;font-variant-numeric:tabular-nums;text-align:center;margin:8px 0}
     .toast{left:50%;transform:translateX(-50%);top:45%;background:#222;color:#fff;padding:12px 18px;border-radius:10px;font-size:16px;width:max-content;max-width:88vw}
   </style><div id="ui"></div><div id="toast"></div>`;
@@ -160,7 +228,7 @@
   /** 진행 중 위쪽에 보이는 한 줄 안내. buttons: [[이름, 동작, 강조]] */
   function bar(text, { kind = '', buttons = [], sub = '' } = {}) {
     const n = run ? `${Math.min(run.idx + 1, run.units.length)}/${run.units.length}` : '';
-    ui.innerHTML = `<div class="bar ${kind}"><div><b>${n}</b> ${esc(text)} <span class="tag">시험판</span></div>${sub ? `<div class="mut">${esc(sub)}</div>` : ''}<div class="row">${buttons
+    ui.innerHTML = `<div class="bar ${kind}"><div><b>${n}</b> ${esc(text)} ${isReal() ? '' : '<span class="tag">시험</span>'}</div>${sub ? `<div class="mut">${esc(sub)}</div>` : ''}<div class="row">${buttons
       .map((b, i) => `<button data-i="${i}" class="${b[2] ? 'pri' : ''}">${esc(b[0])}</button>`)
       .join('')}<span class="sp"></span><button data-stop>중지</button></div></div>`;
     ui.querySelectorAll('[data-i]').forEach((el) => (el.onclick = () => buttons[+el.dataset.i][1]()));
@@ -168,11 +236,12 @@
   }
   function stop() {
     if (!run) return;
+    if (run.stage === 'submitted') record('unknown', '제출 결과를 확인하지 못했습니다. 사이트의 예약 내역을 확인하세요');
     run.status = 'done';
     run.stopped = true;
     saveRun();
     onAlert = null;
-    location.reload(); // 돌고 있던 대기·확인을 모두 끝낸다
+    location.replace(HOME); // 돌고 있던 대기·확인을 모두 끝낸다
   }
 
   // ── ① 설정 화면 ──
@@ -198,12 +267,15 @@
 
   function setup() {
     const scroll = $('.panel')?.scrollTop || 0;
+    const op = nextOpening();
+    const waiting = cfg.list.filter((it) => isPending(it.date)).length;
+    const opened = cfg.list.filter((it) => !isPending(it.date) && it.date >= todayKst()).length;
     ui.innerHTML = `<div class="panel">
-      <div class="row" style="margin:0"><h2>예약 도우미</h2><span class="tag">시험판 ${VERSION} · 제출 안 함</span><span class="sp"></span><button class="x" id="close" aria-label="닫기">✕</button></div>
+      <div class="row" style="margin:0"><h2>예약 도우미</h2><span class="mut">${VERSION}</span><span class="sp"></span><button class="x" id="close" aria-label="닫기">✕</button></div>
       <h3>날짜와 시간</h3>
-      <div class="row"><input type="date" id="date" min="${todayKst()}" value="${draft.date}" aria-label="이용 날짜"><span class="mut">같은 시간</span><input type="number" id="count" min="1" max="12" value="${draft.count}" aria-label="코트 면 수"><span class="mut">면</span></div>
-      <div class="row">${draft.slots ? draft.slots.map((s) => `<button data-slot="${s.start}" class="${draft.picked.includes(s.start) ? 'on' : ''}">${esc(shortName(s.name))} ${s.start.slice(0, 2)}–${s.end.slice(0, 2)}</button>`).join('') : '<span class="mut">이미 열린 달의 날짜를 고르면 시간이 나옵니다.</span>'}</div>
-      ${draft.msg ? `<div class="err">${esc(draft.msg)}</div>` : ''}
+      <div class="row"><input type="date" id="date" min="${todayKst()}" max="${lastDate()}" value="${draft.date}" aria-label="이용 날짜"><span class="mut">같은 시간</span><input type="number" id="count" min="1" max="12" value="${draft.count}" aria-label="코트 면 수"><span class="mut">면</span></div>
+      <div class="row" id="slots"></div>
+      <div class="err" id="msg"></div>
       <div class="row"><button id="add" style="flex:1">+ 목록에 추가</button></div>
       <h3>기본 코트 순서</h3>
       ${courtButtons(cfg.courts, 'data-court')}
@@ -214,13 +286,16 @@
       <h3>예약 목록 <span class="mut">위부터 차례로 진행</span></h3>
       ${cfg.list
         .map(
-          (it, i) => `<div class="li"><b>${i + 1}</b><span style="flex:1">${dateLabel(it.date)} ${esc(it.label)}${it.count > 1 ? ` × ${it.count}면` : ''}<br><span class="mut">코트: ${it.courts?.length ? `이 날짜만 ${courtText(it.courts, it.fallback)}` : '기본 순서'}</span></span>
+          (it, i) => `<div class="li"><b>${i + 1}</b><span style="flex:1">${dateLabel(it.date)} ${esc(it.label)}${it.count > 1 ? ` × ${it.count}면` : ''}${isPending(it.date) ? ' <span class="tag">오픈 전</span>' : ''}<br><span class="mut">코트: ${it.courts?.length ? `이 날짜만 ${courtText(it.courts, it.fallback)}` : '기본 순서'}</span></span>
           <button class="x" data-up="${i}" aria-label="위로" ${i ? '' : 'disabled'}>↑</button><button class="x" data-edit="${i}">코트</button><button class="x" data-del="${i}" aria-label="삭제">✕</button></div>
           ${draft.editing === i ? `${courtButtons(it.courts || [], 'data-rc')}<label class="row"><input type="checkbox" id="rfb" style="min-height:0;width:20px;height:20px" ${it.fallback ? 'checked' : ''}> 다 차면 나머지 코트도 시도</label>` : ''}`,
         )
         .join('') || '<div class="mut">아직 없습니다.</div>'}
-      <div class="row" style="margin-top:14px"><button id="wait">1분 대기 시험</button><button id="go" class="pri" style="flex:1">지금 시험 시작</button></div>
-      <div class="mut" style="margin-top:6px">신청서 입력까지만 하고 제출하지 않습니다. 예약은 생기지 않습니다.</div>
+      <h3>실제 예약</h3>
+      <div class="row"><button id="real-wait" class="${waiting ? 'pri' : ''}" style="flex:1" ${waiting ? '' : 'disabled'}>${openLabel(op.openAt)}까지 대기 후 예약 (${waiting}건)</button></div>
+      <div class="row"><button id="real-now" class="${opened && !waiting ? 'pri' : ''}" style="flex:1" ${opened ? '' : 'disabled'}>이미 열린 날짜 지금 예약 (${opened}건)</button></div>
+      <h3>시험 <span class="mut">제출하지 않음 · 이미 열린 날짜만</span></h3>
+      <div class="row"><button id="go" style="flex:1" ${opened ? '' : 'disabled'}>지금 시험</button><button id="wait" style="flex:1" ${opened ? '' : 'disabled'}>1분 대기 시험</button></div>
     </div>`;
     $('.panel').scrollTop = scroll;
     const on = (sel, ev, fn) => ui.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, () => fn(el)));
@@ -228,7 +303,7 @@
     on('#close', 'click', fab);
     on('#date', 'change', (el) => pickDate(el.value));
     on('#count', 'change', (el) => (draft.count = Math.min(12, Math.max(1, Math.round(+el.value) || 1))));
-    on('[data-slot]', 'click', (el) => { draft.picked = toggle(draft.picked, el.dataset.slot); draft.msg = ''; setup(); });
+    drawSlots();
     on('#add', 'click', addItem);
     on('[data-court]', 'click', (el) => { cfg.courts = toggle(cfg.courts, +el.dataset.court); upd(); });
     on('#fb', 'change', (el) => { cfg.fallback = el.checked; upd(); });
@@ -239,25 +314,52 @@
     on('[data-edit]', 'click', (el) => { draft.editing = draft.editing === +el.dataset.edit ? null : +el.dataset.edit; setup(); });
     on('[data-rc]', 'click', (el) => { const it = cfg.list[draft.editing]; it.courts = toggle(it.courts || [], +el.dataset.rc); it.fallback ??= true; upd(); });
     on('#rfb', 'change', (el) => { cfg.list[draft.editing].fallback = el.checked; upd(); });
-    on('#go', 'click', () => start(0));
-    on('#wait', 'click', () => start(60e3));
+    on('#go', 'click', () => start('test', 0));
+    on('#wait', 'click', () => start('test', 60e3));
+    on('#real-now', 'click', () => start('real', 0));
+    on('#real-wait', 'click', () => start('real', 'open'));
+  }
+
+  /** 고를 수 있는 마지막 날 = 다음에 열리는 달의 말일 */
+  const lastDate = () => {
+    const [y, m] = nextOpening().month.split('-').map(Number);
+    return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  };
+
+  /** 시간 버튼과 안내만 다시 그린다. 날짜 칸을 새로 만들면 아이폰에서 고르던 달력이 닫힌다 */
+  function drawSlots(loading) {
+    const el = $('#slots');
+    if (!el) return;
+    el.innerHTML = draft.slots
+      ? draft.slots.map((s) => `<button data-slot="${s.start}" class="${draft.picked.includes(s.start) ? 'on' : ''}">${esc(shortName(s.name))} ${s.start.slice(0, 2)}–${s.end.slice(0, 2)}</button>`).join('')
+      : `<span class="mut">${loading ? '시간을 불러오는 중…' : draft.msg ? '' : '날짜를 고르면 시간이 나옵니다.'}</span>`;
+    $('#msg').textContent = draft.msg;
+    el.querySelectorAll('[data-slot]').forEach((b) => (b.onclick = () => {
+      draft.picked = toggle(draft.picked, b.dataset.slot);
+      draft.msg = '';
+      drawSlots();
+    }));
   }
 
   async function pickDate(date) {
     Object.assign(draft, { date, slots: null, picked: [], msg: '' });
-    if (!date) return setup();
+    drawSlots(!!date);
+    if (!date) return;
+    await sleep(250); // 달을 넘기는 중이면 마지막에 고른 날짜만 조회한다
+    if (draft.date !== date) return;
     try {
       const [state, slots] = await Promise.all([dayState(date), timeTable(date, 1)]);
       if (draft.date !== date) return;
       if (date < todayKst()) draft.msg = '지난 날짜입니다.';
       else if (state === '휴관일') draft.msg = '휴관일입니다.';
-      else if (state === '예약불가') draft.msg = '아직 예약이 열리지 않은 날짜라 시험할 수 없습니다.';
+      else if (state === '예약불가' && !isPending(date)) draft.msg = date.slice(0, 7) > nextOpening().month ? '아직 고를 수 없는 달입니다.' : '예약할 수 없는 날짜입니다.';
       else if (!slots.length) draft.msg = '이날은 회차 정보가 없습니다.';
       else draft.slots = slots;
     } catch (e) {
+      if (draft.date !== date) return;
       draft.msg = `시간을 불러오지 못했습니다 (${e.message})`;
     }
-    setup();
+    drawSlots();
   }
 
   function addItem() {
@@ -284,21 +386,40 @@
   }
 
   // ── ② 실행 ──
-  async function start(delay) {
-    const list = cfg.list.filter((it) => it.date >= todayKst());
-    if (!list.length) {
-      draft.msg = '예약 목록에 날짜를 먼저 추가하세요.';
-      $('.panel').scrollTop = 0;
-      return setup();
+  /** mode: 'real' 실제 예약 | 'test' 제출 안 함.  when: 기다릴 ms | 'open' 다음 오픈 시각까지 */
+  let starting = false;
+  async function start(mode, when) {
+    const waitOpen = when === 'open';
+    const list = cfg.list.filter((it) => it.date >= todayKst() && isPending(it.date) === waitOpen);
+    if (!list.length || starting) return;
+    starting = true;
+    try {
+      if (mode === 'real') {
+        let dup = '';
+        try {
+          const mine = await myRents();
+          const had = list.filter((it) => mine.some((v) => v.rent_date === it.date && it.starts.some((st) => String(v.rent_time || '').startsWith(st))));
+          if (had.length) dup = `\n\n[주의] 이미 신청한 시간이 있습니다. 그대로 하면 한 번 더 신청됩니다.\n${had.map((it) => `${dateLabel(it.date)} ${it.label}`).join('\n')}`;
+        } catch {
+          /* 로그인 전이면 조회할 수 없다. 로그인은 뒤에서 확인한다 */
+        }
+        const lines = list.map((it) => `${dateLabel(it.date)} ${it.label}${it.count > 1 ? ` × ${it.count}면` : ''}`).join('\n');
+        if (!origConfirm(`실제로 예약을 신청합니다.\n\n${lines}${dup}\n\n시작할까요?`)) return;
+      }
+      const openAt = waitOpen ? nextOpening().openAt : 0;
+      run = {
+        mode,
+        status: when ? 'waiting' : 'running',
+        openAt,
+        startAt: waitOpen ? openAt : Date.now() + when,
+        units: list.flatMap((it) => Array.from({ length: it.count || 1 }, () => ({ date: it.date, starts: it.starts, label: it.label, courts: courtOrder(it) }))),
+        app: { users: cfg.users, purpose: cfg.purpose },
+        idx: 0, cand: null, taken: [], results: [], stage: '',
+      };
+      saveRun();
+    } finally {
+      starting = false;
     }
-    run = {
-      status: delay ? 'waiting' : 'running',
-      startAt: Date.now() + delay,
-      units: list.flatMap((it) => Array.from({ length: it.count || 1 }, () => ({ date: it.date, starts: it.starts, label: it.label, courts: courtOrder(it) }))),
-      app: { users: cfg.users, purpose: cfg.purpose },
-      idx: 0, cand: null, taken: [], results: [], stage: '',
-    };
-    saveRun();
     await resume();
   }
 
@@ -316,32 +437,76 @@
     if (!document.hidden && run?.status === 'waiting') keepAwake();
   });
 
+  const clock = (s) => {
+    const p = (n) => String(n).padStart(2, '0');
+    const h = Math.floor(s / 3600);
+    return `${h >= 24 ? `${Math.floor(h / 24)}일 ` : ''}${h ? `${p(h % 24)}:` : ''}${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
+  };
+
   async function waitStart() {
     const awake = await keepAwake();
+    bar('로그인과 서버 시각 확인 중…');
     if (!(await isLoggedIn().catch(() => false))) return needLogin();
+    const offset = run.openAt ? await serverOffset() : 0;
+    const left = () => run.startAt - (Date.now() + offset);
+    let alive = Date.now(); // 마지막으로 로그인을 확인한 때
+    let lastCheck = left() < 60e3;
+    let prevTick = Date.now();
+    let checking = null;
+    let lost = false;
     for (;;) {
-      const left = run.startAt - Date.now();
-      if (left <= 0) {
-        if (left < -2000) run.late = Math.round(-left / 1000); // 화면이 꺼져 있었다는 뜻
+      if (lost) return needLogin();
+      const ms = left();
+      if (ms <= 0) {
+        if (ms < -2000 && Date.now() - prevTick > 2000) run.late = Math.round(-ms / 1000); // 화면이 꺼져 있었다는 뜻
         break;
       }
-      const s = Math.ceil(left / 1000);
+      prevTick = Date.now();
       if (!$('.big')) {
-        bar('시작을 기다리는 중', { sub: awake ? '화면을 켜 둔 채로 기다리세요.' : '이 기기는 화면 꺼짐을 막지 못합니다. 화면을 가끔 눌러 주세요.' });
+        bar(run.openAt ? `${openLabel(run.openAt)} 예약 오픈을 기다리는 중` : '시작을 기다리는 중', {
+          sub: `${awake ? '화면을 켜 두고 이 화면을 그대로 두세요.' : '이 기기는 화면 꺼짐을 막지 못합니다. 화면을 가끔 눌러 주세요.'} 다른 앱으로 가면 멈춥니다.`,
+        });
         $('.row').insertAdjacentHTML('beforebegin', '<div class="big"></div>');
       }
-      $('.big').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-      await sleep(Math.min(200, left));
+      $('.big').textContent = clock(Math.ceil(ms / 1000));
+      // 2분마다, 그리고 1분 전에 한 번 더 로그인이 살아 있는지 본다 (화면을 한 번 불러와 로그인을 유지한다)
+      const minuteLeft = !lastCheck && ms < 60e3;
+      if (!checking && (minuteLeft || (ms > 60e3 && Date.now() - alive > 120e3))) {
+        if (minuteLeft) lastCheck = true;
+        alive = Date.now();
+        saveRun();
+        checking = fetch(timeUrl({ date: run.units[0].date, court: 1 }), { credentials: 'same-origin', cache: 'no-store' })
+          .then(isLoggedIn)
+          .then((ok) => (lost = !ok))
+          .catch(() => {})
+          .finally(() => (checking = null));
+      }
+      await sleep(Math.min(ms > 1500 ? 200 : 20, ms));
     }
+    if (run.openAt) await waitOpened();
     run.status = 'running';
     saveRun();
     return nextCandidate();
   }
 
+  /** 달력의 "예약불가"가 풀릴 때까지 확인한다. 1분이 지나면 조금 천천히 계속한다 */
+  async function waitOpened() {
+    bar('예약이 열렸는지 확인하는 중…');
+    const t0 = Date.now();
+    for (;;) {
+      const st = await dayState(run.units[0].date).catch(() => '');
+      if (st && st !== '예약불가') return;
+      if (Date.now() - t0 > 60e3) bar('아직 예약이 열리지 않았습니다. 계속 확인하는 중…', { kind: 'warn' });
+      await sleep(Date.now() - t0 > 60e3 ? 2000 : 700);
+    }
+  }
+
   function needLogin() {
+    run.login = true; // 로그인하고 돌아오면 저절로 이어서 한다
+    saveRun();
     bar('로그인이 필요합니다', {
       kind: 'warn',
-      sub: '사이트에서 직접 로그인한 뒤 [이어서 하기]를 누르세요.',
+      sub: '사이트에서 직접 로그인하세요. 로그인하면 이어서 진행합니다.',
       buttons: [['로그인 화면', () => (location.href = '/fmcs/18')], ['이어서 하기', resume, true]],
     });
   }
@@ -364,6 +529,7 @@
     bar(`${dateLabel(u.date)} ${u.label} 빈 코트 찾는 중…`);
     try {
       if (!(await isLoggedIn())) return needLogin();
+      run.login = false;
       const tables = await Promise.all(u.courts.map((c) => timeTable(u.date, c).catch(() => null)));
       if (tables.every((t) => !t)) throw new Error('응답 없음');
       let cand = null;
@@ -382,7 +548,7 @@
       run.stage = 'time';
       saveRun();
       const url = timeUrl(cand);
-      if (location.pathname + location.search === url) location.reload();
+      if (location.pathname + location.search === url) refresh();
       else location.href = url;
     } catch (e) {
       bar('조회하지 못했습니다', { kind: 'warn', sub: e.message, buttons: [['다시 시도', nextCandidate, true]] });
@@ -446,7 +612,7 @@
     bar('확인이 필요합니다', {
       kind: 'warn',
       sub: message,
-      buttons: [['다시 시도', () => location.reload(), true], ['다음 코트', () => skipCourt('건너뜀')]],
+      buttons: [['다시 시도', () => refresh(), true], ['다음 코트', () => skipCourt('건너뜀')]],
     });
   }
 
@@ -467,6 +633,8 @@
     input.setAttribute('autocomplete', 'off');
   }
 
+  const BIG_BUTTON = 'display:block;box-sizing:border-box;width:100%;height:52px;line-height:52px;margin:10px 0;padding:0;font-size:17px;font-weight:600;border:0;border-radius:10px;background:#1f5fc4;color:#fff';
+
   /** 캡차 칸으로 옮겨 주고 사람이 입력하기를 기다린다 */
   function askCaptcha(note = '') {
     const c = run.cand;
@@ -481,7 +649,7 @@
       btn.id = 'yb-next';
       btn.type = 'button';
       btn.textContent = '다음 (신청서로)';
-      btn.style.cssText = 'display:block;box-sizing:border-box;width:100%;height:52px;line-height:52px;margin:10px 0;padding:0;font-size:17px;font-weight:600;border:0;border-radius:10px;background:#1f5fc4;color:#fff';
+      btn.style.cssText = BIG_BUTTON;
       // 사이트가 캡차 상자(div.captcha) 클릭에도 신청 처리를 걸어 둘 수 있어 상자 밖에 둔다
       (input.closest('div.captcha') || input).insertAdjacentElement('afterend', btn);
       btn.addEventListener('click', (e) => {
@@ -528,6 +696,7 @@
       record('limit', msg);
       return nextCandidate();
     }
+    if (kind === 'rejected') return skipCourt(msg);
     return trouble(msg);
   }
 
@@ -562,33 +731,151 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  async function onForm() {
-    const f = document.getElementById('writeForm');
-    sessionStorage.setItem('ybm_form', location.href);
-    if (run.stage === 'form') return formDone(); // 새로고침한 경우
-    const c = run.cand;
-    const val = (n) => f.querySelector(`[name="${n}"]`)?.value || '';
-    const nos = val('time_datas').split('|').map((s) => s.split(';')[0]).filter(Boolean);
-    const same = compact(val('start_date')) === compact(c.date) && val('place_code') === placeOf(c.court) && nos.length === c.nos.length && c.nos.every((n) => nos.includes(n));
-    if (!same) return trouble('신청서의 날짜·코트·시간이 목록과 다릅니다');
+  const formVal = (n) => document.querySelector(`#writeForm [name="${n}"]`)?.value || '';
+  /** 신청서의 날짜·코트·시간이 지금 하려는 것과 같은지 */
+  function formMatches(c) {
+    const nos = formVal('time_datas').split('|').map((x) => x.split(';')[0]).filter(Boolean);
+    return compact(formVal('start_date')) === compact(c.date) && formVal('place_code') === placeOf(c.court) && nos.length === c.nos.length && c.nos.every((n) => nos.includes(n));
+  }
 
+  /** 신청서를 채운다. 문제가 있으면 그 내용을 돌려준다 */
+  function fillForm() {
+    const f = document.getElementById('writeForm');
     const name = f.querySelector('#mem_nm')?.value;
-    if (!name || !f.querySelector('#mobile_tel')?.value) return trouble('신청자 이름이나 휴대전화가 비어 있습니다. 사이트 회원정보를 확인하세요');
+    if (!name || !f.querySelector('#mobile_tel')?.value) return '신청자 이름이나 휴대전화가 비어 있습니다. 사이트 회원정보를 확인하세요';
     setValue(f.querySelector('#team_nm'), name);
     const personal = f.querySelector('#team_yn2');
     if (personal && !personal.checked) personal.click();
     setValue(f.querySelector('#users'), String(run.app.users));
     setValue(f.querySelector('#purpose'), run.app.purpose);
-    for (const n of ['agree_use', 'agree_private']) {
-      const cb = f.querySelector(`input[name="${n}"]`);
-      if (cb && !cb.checked) cb.click();
+    const agree = ['agree_use', 'agree_private'].map((n) => f.querySelector(`input[name="${n}"]`));
+    agree.forEach((cb) => cb && !cb.checked && cb.click());
+    const filled = f.querySelector('#users').value === String(run.app.users) && f.querySelector('#purpose').value === run.app.purpose && agree.every((cb) => cb?.checked);
+    return filled ? '' : '신청서 일부가 채워지지 않았습니다';
+  }
+
+  async function onForm(note = '') {
+    const c = run.cand;
+    if (!isReal()) sessionStorage.setItem('ybm_form', location.href);
+    if (!formMatches(c)) return trouble('신청서의 날짜·코트·시간이 목록과 다릅니다');
+    const problem = fillForm();
+    if (problem) return trouble(problem);
+    if (run.stage !== 'form') {
+      if (!isReal()) markTaken(c); // 같은 시간에 여러 면을 시험할 때 다른 코트로 가도록
+      run.stage = 'form';
+      saveRun();
     }
-    const filled = f.querySelector('#users').value === String(run.app.users) && f.querySelector('#purpose').value === run.app.purpose && ['agree_use', 'agree_private'].every((n) => f.querySelector(`input[name="${n}"]`)?.checked);
-    if (!filled) return trouble('신청서 일부가 채워지지 않았습니다');
-    markTaken(c); // 같은 시간에 여러 면을 시험할 때 다른 코트로 가도록
-    run.stage = 'form';
+    if (isReal()) askSubmit(note);
+    else formDone();
+  }
+
+  /** 실제 예약: 두 번째 캡차를 넣고 [예약 신청]을 누르기를 기다린다 */
+  function askSubmit(note = '') {
+    const c = run.cand;
+    if (!showFormCaptcha()) return trouble('두 번째 캡차 칸을 찾지 못했습니다');
+    bar(`${dateLabel(c.date)} ${c.court}번 코트 · 두 번째 캡차를 입력하세요`, { kind: note ? 'warn' : '', sub: note || '신청서는 채웠습니다. 숫자를 넣고 파란 [예약 신청]을 누르면 실제로 신청됩니다.' });
+    if (document.getElementById('yb-submit')) return;
+    const input = document.querySelector('#writeForm input[name="captcha"]');
+    const btn = document.createElement('button');
+    btn.id = 'yb-submit';
+    btn.type = 'button';
+    btn.textContent = '예약 신청 (제출)';
+    btn.style.cssText = BIG_BUTTON;
+    (input.closest('div.captcha') || input).insertAdjacentElement('afterend', btn);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      submitForm();
+    });
+  }
+
+  let visit = 0; // 뒤로 가기로 되살아난 화면에서 예전 대기를 끝내기 위한 번호
+  async function submitForm() {
+    const input = document.querySelector('#writeForm input[name="captcha"]');
+    if (sending || !input) return;
+    if (!input.value.trim()) return toast('캡차 숫자를 입력하세요.');
+    if (!formMatches(run.cand)) return trouble('신청서의 날짜·코트·시간이 목록과 다릅니다');
+    const btn = document.querySelector('#writeForm button[type="submit"]');
+    if (!btn) return trouble('[시설예약신청] 버튼을 찾지 못했습니다');
+    sending = true;
+    const me = visit;
+    let msg = '';
+    input.blur();
+    bar('예약 신청 중… 화면을 닫지 마세요');
+    run.stage = 'submitted'; // 누르기 전에 적어 둔다. 이 뒤로는 결과를 확인하기 전에 다시 제출하지 않는다
     saveRun();
-    formDone();
+    onAlert = (m) => (msg ||= m);
+    btn.click();
+    for (let i = 0; i < 600 && !msg && me === visit; i++) await sleep(100); // 넘어가면 이 화면의 코드는 여기서 끝난다
+    if (me !== visit) return;
+    onAlert = null;
+    sending = false;
+    const kind = msg && classify(msg);
+    if (kind === 'captcha' || kind === 'check') {
+      // 사이트가 보내기 전에 화면에서 막은 경우
+      run.stage = 'form';
+      saveRun();
+      return kind === 'captcha' ? againForm(msg) : askSubmit(msg);
+    }
+    return checkSubmitted(msg, !msg);
+  }
+
+  function againForm(note) {
+    document.querySelector('button.process_captcha_reload')?.click();
+    const input = document.querySelector('#writeForm input[name="captcha"]');
+    if (input) input.value = '';
+    return onForm(note);
+  }
+
+  /** 제출한 뒤의 결과 확인. 예약 목록에서 확인되지 않으면 절대 스스로 다시 제출하지 않는다 */
+  async function checkSubmitted(msg = '', noReply = false) {
+    const c = run.cand;
+    const u = run.units[run.idx];
+    const q = new URLSearchParams(location.search);
+    const rentNo = q.get('action') === 'reg_read' ? q.get('rent_no') : '';
+    const succeed = (no, how) => {
+      markTaken(c);
+      record('ok', `신청 완료 · 접수번호 ${no}${how}`);
+      return nextCandidate();
+    };
+    if (rentNo) return succeed(rentNo, '');
+    bar('신청됐는지 예약 목록에서 확인하는 중…');
+    let known = false;
+    for (let i = 0; i < 3; i++) {
+      try {
+        const v = (await myRents()).find((x) => sameRent(x, c, u.starts[0]));
+        if (v) return succeed(v.rent_no, ' (예약 목록에서 확인)');
+        known = true;
+      } catch {
+        known = false;
+      }
+      await sleep(1000);
+    }
+    const again = ['다시 확인', () => checkSubmitted(msg, noReply), true];
+    if (!known) {
+      return bar('신청됐는지 확인하지 못했습니다', { kind: 'warn', sub: `${msg ? `${msg} / ` : ''}다시 신청하지 말고 [다시 확인]을 누르세요.`, buttons: [again] });
+    }
+    if (msg && classify(msg) === 'limit') {
+      record('limit', msg);
+      return nextCandidate();
+    }
+    if (msg && classify(msg) === 'rejected') {
+      run.stage = '';
+      return skipCourt(msg);
+    }
+    if (noReply) {
+      // 서버가 아직 처리 중일 수 있으므로 다시 제출하게 하지 않는다
+      return bar('사이트 응답이 없습니다', { kind: 'warn', sub: '아직 처리 중일 수 있습니다. 다시 신청하지 말고 잠시 뒤 [다시 확인]을 누르세요.', buttons: [again] });
+    }
+    if (isWritePage() && document.getElementById('writeForm')) {
+      run.stage = 'form';
+      saveRun();
+      return againForm('신청되지 않았습니다. 새 그림의 숫자를 넣고 다시 [예약 신청]을 누르세요.');
+    }
+    bar('예약 목록에 없습니다. 신청되지 않은 것으로 보입니다', {
+      kind: 'warn',
+      sub: `${dateLabel(c.date)} ${c.court}번 코트`,
+      buttons: [again, ['빈 코트부터 다시', () => { run.cand = null; run.stage = ''; saveRun(); nextCandidate(); }]],
+    });
   }
 
   /** 신청서의 두 번째 캡차 칸으로 화면을 옮긴다. 그림이 늦게 떠서 위치가 밀리면 한 번 더 맞춘다 */
@@ -607,7 +894,7 @@
     const found = showFormCaptcha();
     bar(`${dateLabel(run.cand.date)} ${run.cand.court}번 코트 신청서 입력 완료`, {
       kind: 'ok',
-      sub: found ? '두 번째 캡차 칸입니다. 숫자를 넣어 보고, 위로 올려 신청 내용도 확인하세요. 시험판이라 제출은 막혀 있습니다.' : '시험판이라 여기서 멈춥니다. 신청 내용을 확인해 보세요.',
+      sub: found ? '두 번째 캡차 칸입니다. 숫자를 넣어 보고, 위로 올려 신청 내용도 확인하세요. 시험이라 제출은 막혀 있습니다.' : '시험이라 여기서 멈춥니다. 신청 내용을 확인해 보세요.',
       buttons: [[last ? '결과 보기' : '다음 일정', () => { record('ok', '신청서 입력까지 성공'); nextCandidate(); }, true]],
     });
   }
@@ -618,11 +905,11 @@
     saveRun();
     lock?.release?.().catch(() => {});
     const ok = run.results.filter((r) => r.status === 'ok').length;
-    ui.innerHTML = `<div class="panel"><h2>${run.stopped ? '중지했습니다' : '시험이 끝났습니다'}</h2>
-      <div>신청서까지 성공 ${ok} / ${run.units.length}</div>
+    ui.innerHTML = `<div class="panel"><h2>${run.stopped ? '중지했습니다' : isReal() ? '예약이 끝났습니다' : '시험이 끝났습니다'}</h2>
+      <div>${isReal() ? '신청 완료' : '신청서까지 성공'} ${ok} / ${run.units.length}</div>
       ${run.late ? `<div class="err">시작 시각보다 ${run.late}초 늦게 시작했습니다. 기다리는 동안 화면이 꺼졌을 수 있습니다.</div>` : ''}
-      ${run.results.map((r) => `<div class="li"><b>${r.status === 'ok' ? '○' : '✕'}</b><span>${dateLabel(r.date)} ${esc(r.label)}${r.court ? ` · ${r.court}번 코트` : ''}<br><span class="mut">${esc(r.message)}</span></span></div>`).join('')}
-      <div class="mut" style="margin-top:10px">시험판이라 실제 예약은 생기지 않았습니다.</div>
+      ${run.results.map((r) => `<div class="li"><b>${r.status === 'ok' ? '○' : r.status === 'unknown' ? '?' : '✕'}</b><span>${dateLabel(r.date)} ${esc(r.label)}${r.court ? ` · ${r.court}번 코트` : ''}<br><span class="mut">${esc(r.message)}</span></span></div>`).join('')}
+      <div class="mut" style="margin-top:10px">${isReal() ? (ok ? '관리자가 승인한 뒤 <b>48시간 안에 입금</b>해야 합니다. 쓰지 않을 예약은 사이트에서 직접 취소하세요.' : '신청된 예약이 없습니다.') : '시험이라 실제 예약은 생기지 않았습니다.'}</div>
       <div class="row"><button id="back" class="pri" style="flex:1">설정 화면으로</button></div></div>`;
     $('#back').onclick = () => {
       run = null;
@@ -636,16 +923,30 @@
     if (!run) return location.pathname.startsWith('/fmcs/3') && !isWritePage() ? setup() : fab();
     if (run.status === 'done') return finish();
     if (run.status === 'waiting') return waitStart();
+    if (run.stage === 'submitted') return checkSubmitted();
     const q = new URLSearchParams(location.search);
     const c = run.cand;
     if (!c) return nextCandidate();
     if (isWritePage() && document.getElementById('writeForm')) return onForm();
     if (q.get('base_date') === compact(c.date) && q.get('place') === placeOf(c.court) && !q.get('action')) return onTimePage();
     if (!(await isLoggedIn().catch(() => true))) return needLogin();
+    if (run.login) {
+      run.login = false;
+      return nextCandidate();
+    }
     bar('예약 진행이 멈춰 있습니다', { kind: 'warn', sub: '다른 화면으로 이동했습니다.', buttons: [['이어서 하기', nextCandidate, true]] });
   }
 
-  // 뒤로 가기로 예전 화면이 되살아나면 상태가 어긋나므로 새로 읽는다
-  window.addEventListener('pageshow', (e) => e.persisted && location.reload());
+  // 뒤로 가기로 예전 화면이 되살아나면 진행 상태를 다시 읽는다.
+  // 신청서는 새로고침하면 첫 번째 캡차부터 다시 해야 할 수 있어 화면을 그대로 두고 이어서 한다.
+  window.addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    if (!isWritePage()) return refresh();
+    visit++;
+    sending = false;
+    onAlert = null;
+    run = load(sessionStorage, 'ybm_run', null);
+    resume();
+  });
   resume();
 })();
