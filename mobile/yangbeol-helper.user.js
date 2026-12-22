@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         양벌 테니스 예약 도우미 (시험판)
 // @namespace    https://github.com/dnrep00/yangbeol-reservation
-// @version      0.1.1
+// @version      0.1.2
 // @description  예약 사이트에서 시간 체크와 신청서 입력을 도와줍니다. 시험판은 제출하지 않습니다.
 // @match        https://gjcenter.gjcs.or.kr/*
 // @run-at       document-end
@@ -20,7 +20,7 @@
   if (window.top !== window.self || window.__ybHelper) return;
   window.__ybHelper = true;
 
-  const VERSION = '0.1.1';
+  const VERSION = '0.1.2';
   const CENTER = 'GJCS03';
   const PART = '10';
   const RENT_TYPE = '1001';
@@ -462,6 +462,11 @@
     area.addEventListener('click', (e) => e.target === area && e.stopImmediatePropagation(), true);
   }
 
+  function numericKeypad(input) {
+    input.setAttribute('inputmode', 'numeric');
+    input.setAttribute('autocomplete', 'off');
+  }
+
   /** 캡차 칸으로 옮겨 주고 사람이 입력하기를 기다린다 */
   function askCaptcha(note = '') {
     const c = run.cand;
@@ -469,8 +474,7 @@
     if (!input) return trouble('캡차 입력 칸을 찾지 못했습니다');
     bar(`${dateLabel(c.date)} ${c.court}번 코트 · 캡차 숫자를 입력하세요`, { kind: note ? 'warn' : '', sub: note || '시간은 체크했습니다. 입력 칸을 눌러 입력한 뒤 파란 [다음]을 누르세요.' });
     shieldCaptchaBox(input);
-    input.setAttribute('inputmode', 'numeric');
-    input.setAttribute('autocomplete', 'off');
+    numericKeypad(input);
     let btn = document.getElementById('yb-next');
     if (!btn) {
       btn = document.createElement('button');
@@ -587,11 +591,23 @@
     formDone();
   }
 
+  /** 신청서의 두 번째 캡차 칸으로 화면을 옮긴다. 그림이 늦게 떠서 위치가 밀리면 한 번 더 맞춘다 */
+  function showFormCaptcha() {
+    const input = document.querySelector('#writeForm input[name="captcha"]');
+    if (!input) return false;
+    numericKeypad(input);
+    const go = () => document.activeElement !== input && input.scrollIntoView({ block: 'center' });
+    requestAnimationFrame(go);
+    if (document.readyState !== 'complete') window.addEventListener('load', () => setTimeout(go, 100), { once: true });
+    return true;
+  }
+
   function formDone() {
     const last = run.idx + 1 >= run.units.length;
+    const found = showFormCaptcha();
     bar(`${dateLabel(run.cand.date)} ${run.cand.court}번 코트 신청서 입력 완료`, {
       kind: 'ok',
-      sub: '시험판이라 여기서 멈춥니다. 아래로 내려 내용을 확인해 보세요.',
+      sub: found ? '두 번째 캡차 칸입니다. 숫자를 넣어 보고, 위로 올려 신청 내용도 확인하세요. 시험판이라 제출은 막혀 있습니다.' : '시험판이라 여기서 멈춥니다. 신청 내용을 확인해 보세요.',
       buttons: [[last ? '결과 보기' : '다음 일정', () => { record('ok', '신청서 입력까지 성공'); nextCandidate(); }, true]],
     });
   }
