@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         양벌 테니스 예약 도우미 (시험판)
 // @namespace    https://github.com/dnrep00/yangbeol-reservation
-// @version      0.2.1
+// @version      0.2.3
 // @description  예약 사이트에서 빈 코트 찾기, 시간 체크, 신청서 입력을 도와줍니다. 캡차와 제출은 사람이 합니다.
 // @match        https://gjcenter.gjcs.or.kr/*
 // @run-at       document-end
@@ -13,7 +13,7 @@
 
 // - 캡차는 사람이 직접 입력한다. 자동으로 풀지 않는다.
 // - 아이디/비밀번호를 읽거나 저장하지 않는다. 로그인은 사람이 사이트에서 직접 한다.
-// - 저장하는 것은 예약 희망 목록과 인원·목적뿐이고, 이 브라우저 안에만 남는다.
+// - 저장하는 것은 예약 희망 목록과 인원·목적뿐이고, 이 탭 안에만 남는다. 사이트에 새로 들어오면 비운다.
 // - 제출은 사람이 캡차를 넣고 버튼을 눌렀을 때만 한 번 한다. 결과가 불확실하면 다시 제출하지 않고 예약 목록부터 확인한다.
 // - 시험 모드에서는 도우미가 연 신청서의 제출을 막는다.
 // - @name은 바꾸지 않는다. Userscripts 앱이 이름으로 같은 스크립트인지 판단한다.
@@ -22,7 +22,7 @@
   if (window.top !== window.self || window.__ybHelper) return;
   window.__ybHelper = true;
 
-  const VERSION = '0.2.1';
+  const VERSION = '0.2.3';
   const CENTER = 'GJCS03';
   const PART = '10';
   const RENT_TYPE = '1001';
@@ -38,8 +38,25 @@
       return d;
     }
   };
-  const cfg = Object.assign({ list: [], courts: [], fallback: true, users: 4, purpose: '테니스 운동' }, load(localStorage, 'ybm_cfg', {}));
-  const saveCfg = () => localStorage.setItem('ybm_cfg', JSON.stringify(cfg));
+  // 사이트 밖에서 새로 들어오면(주소 입력, 즐겨찾기, 링크) 이전 내용을 비운다.
+  // 로그인하고 돌아오거나 새로고침한 경우, 예약이 진행 중인 경우에는 그대로 둔다.
+  localStorage.removeItem('ybm_cfg'); // 0.2.2까지 쓰던 저장 위치
+  {
+    const entered = performance.getEntriesByType('navigation')[0]?.type === 'navigate' && !document.referrer.startsWith(location.origin);
+    const old = load(sessionStorage, 'ybm_run', null);
+    if (entered && (!old || old.status === 'done')) ['ybm_cfg', 'ybm_run'].forEach((k) => sessionStorage.removeItem(k));
+  }
+  const cfg = Object.assign({ list: [], courts: [], fallback: true, users: 4, purpose: '테니스 운동' }, load(sessionStorage, 'ybm_cfg', {}));
+  const saveCfg = () => sessionStorage.setItem('ybm_cfg', JSON.stringify(cfg));
+  {
+    // 지난 날짜는 목록에서 뺀다
+    const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const left = cfg.list.filter((it) => it.date >= today);
+    if (left.length !== cfg.list.length) {
+      cfg.list = left;
+      saveCfg();
+    }
+  }
   let run = load(sessionStorage, 'ybm_run', null); // 화면이 바뀌어도 이어서 하기 위한 진행 상태
   if (run && Date.now() - run.savedAt > RUN_MAX_AGE) run = null;
   const saveRun = () => {
@@ -265,6 +282,16 @@
     $('.fab').onclick = setup;
   }
 
+  /** 이미 신청한 시간이 목록에 있으면 표시한다 (다른 기기에서 신청한 것 포함) */
+  let mine = null;
+  function markBooked() {
+    cfg.list.forEach((it, i) => {
+      const had = mine?.some((v) => v.rent_date === it.date && it.starts.some((st) => String(v.rent_time || '').startsWith(st)));
+      const el = $(`[data-booked="${i}"]`);
+      if (el) el.innerHTML = had ? '<span class="tag">이미 신청함</span>' : '';
+    });
+  }
+
   function setup() {
     const scroll = $('.panel')?.scrollTop || 0;
     const op = nextOpening();
@@ -286,7 +313,7 @@
       <h3>예약 목록 <span class="mut">위부터 차례로 진행</span></h3>
       ${cfg.list
         .map(
-          (it, i) => `<div class="li"><b>${i + 1}</b><span style="flex:1">${dateLabel(it.date)} ${esc(it.label)}${it.count > 1 ? ` × ${it.count}면` : ''}${isPending(it.date) ? ' <span class="tag">오픈 전</span>' : ''}<br><span class="mut">코트: ${it.courts?.length ? `이 날짜만 ${courtText(it.courts, it.fallback)}` : '기본 순서'}</span></span>
+          (it, i) => `<div class="li"><b>${i + 1}</b><span style="flex:1">${dateLabel(it.date)} ${esc(it.label)}${it.count > 1 ? ` × ${it.count}면` : ''}${isPending(it.date) ? ' <span class="tag">오픈 전</span>' : ''} <span data-booked="${i}"></span><br><span class="mut">코트: ${it.courts?.length ? `이 날짜만 ${courtText(it.courts, it.fallback)}` : '기본 순서'}</span></span>
           <button class="x" data-up="${i}" aria-label="위로" ${i ? '' : 'disabled'}>↑</button><button class="x" data-edit="${i}">코트</button><button class="x" data-del="${i}" aria-label="삭제">✕</button></div>
           ${draft.editing === i ? `${courtButtons(it.courts || [], 'data-rc')}<label class="row"><input type="checkbox" id="rfb" style="min-height:0;width:20px;height:20px" ${it.fallback ? 'checked' : ''}> 다 차면 나머지 코트도 시도</label>` : ''}`,
         )
@@ -304,6 +331,11 @@
     on('#date', 'change', (el) => pickDate(el.value));
     on('#count', 'change', (el) => (draft.count = Math.min(12, Math.max(1, Math.round(+el.value) || 1))));
     drawSlots();
+    markBooked();
+    if (!mine) {
+      mine = [];
+      myRents().then((r) => { mine = r; markBooked(); }).catch(() => {}); // 로그인 전이면 표시하지 않는다
+    }
     on('#add', 'click', addItem);
     on('[data-court]', 'click', (el) => { cfg.courts = toggle(cfg.courts, +el.dataset.court); upd(); });
     on('#fb', 'change', (el) => { cfg.fallback = el.checked; upd(); });
@@ -511,8 +543,18 @@
     });
   }
 
+  /** 신청된 일정을 예약 목록에서 뺀다. 여러 면이면 신청된 만큼 면 수를 줄인다 */
+  function removeBooked(u) {
+    const i = cfg.list.findIndex((it) => it.date === u.date && it.starts.join() === u.starts.join());
+    if (i < 0) return;
+    if (cfg.list[i].count > 1) cfg.list[i].count--;
+    else cfg.list.splice(i, 1);
+    saveCfg();
+  }
+
   function record(status, message) {
     const u = run.units[run.idx];
+    if (status === 'ok' && isReal()) removeBooked(u);
     run.results.push({ date: u.date, label: u.label, court: run.cand?.court, status, message });
     run.idx++;
     run.cand = null;

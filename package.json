@@ -13,7 +13,8 @@
     "ui": "node src/ui-server.js",
     "check": "node src/index.js --check",
     "test": "node --test \"test/*.test.js\"",
-    "manual:images": "node scripts/capture-manual.mjs"
+    "manual:images": "node scripts/capture-manual.mjs",
+    "mobile:images": "node scripts/capture-mobile.mjs"
   },
   "dependencies": {
     "playwright": "^1.66.0"
