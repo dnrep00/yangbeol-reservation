@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         양벌 테니스 예약 도우미 (시험판)
 // @namespace    https://github.com/dnrep00/yangbeol-reservation
-// @version      0.1.0
+// @version      0.1.1
 // @description  예약 사이트에서 시간 체크와 신청서 입력을 도와줍니다. 시험판은 제출하지 않습니다.
 // @match        https://gjcenter.gjcs.or.kr/*
 // @run-at       document-end
 // @grant        none
+// @updateURL    https://raw.githubusercontent.com/dnrep00/yangbeol-reservation/main/mobile/yangbeol-helper.user.js
+// @downloadURL  https://raw.githubusercontent.com/dnrep00/yangbeol-reservation/main/mobile/yangbeol-helper.user.js
 // @noframes
 // ==/UserScript==
 
@@ -18,7 +20,7 @@
   if (window.top !== window.self || window.__ybHelper) return;
   window.__ybHelper = true;
 
-  const VERSION = '0.1.0';
+  const VERSION = '0.1.1';
   const CENTER = 'GJCS03';
   const PART = '10';
   const RENT_TYPE = '1001';
@@ -448,12 +450,25 @@
     });
   }
 
+  /**
+   * 사이트는 캡차 상자(div.captcha) 전체에 [대관신청]과 같은 클릭 처리를 걸어 두었다.
+   * 그래서 입력 칸이나 [새로고침]을 터치해도 신청으로 처리되어 알림이 뜨고 키보드가 닫힌다. 상자까지 클릭이 올라가지 않게 막는다.
+   */
+  function shieldCaptchaBox(input) {
+    const area = input.closest('div.captcha');
+    if (!area || area.dataset.ybShield) return;
+    area.dataset.ybShield = '1';
+    for (const child of area.children) child.addEventListener('click', (e) => e.stopPropagation());
+    area.addEventListener('click', (e) => e.target === area && e.stopImmediatePropagation(), true);
+  }
+
   /** 캡차 칸으로 옮겨 주고 사람이 입력하기를 기다린다 */
   function askCaptcha(note = '') {
     const c = run.cand;
     const input = document.getElementById('captcha');
     if (!input) return trouble('캡차 입력 칸을 찾지 못했습니다');
-    bar(`${dateLabel(c.date)} ${c.court}번 코트 · 캡차 숫자를 입력하세요`, { kind: note ? 'warn' : '', sub: note || '시간은 체크했습니다. 입력한 뒤 파란 [다음] 버튼을 누르세요.' });
+    bar(`${dateLabel(c.date)} ${c.court}번 코트 · 캡차 숫자를 입력하세요`, { kind: note ? 'warn' : '', sub: note || '시간은 체크했습니다. 입력 칸을 눌러 입력한 뒤 파란 [다음]을 누르세요.' });
+    shieldCaptchaBox(input);
     input.setAttribute('inputmode', 'numeric');
     input.setAttribute('autocomplete', 'off');
     let btn = document.getElementById('yb-next');
@@ -471,7 +486,8 @@
       });
     }
     input.scrollIntoView({ block: 'center' });
-    input.focus({ preventScroll: true });
+    // 터치 기기는 사람이 칸을 눌러야 키보드가 나오므로 미리 포커스를 주지 않는다
+    if (!navigator.maxTouchPoints) input.focus({ preventScroll: true });
   }
 
   let sending = false;
