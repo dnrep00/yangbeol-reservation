@@ -15,11 +15,14 @@
 iOS 15.1 이상이 필요합니다. 메뉴 이름은 iOS 버전에 따라 조금 다를 수 있습니다. 그림의 **빨간 테두리**가 누를 곳입니다.
 
 1. App Store에서 무료 앱 **[Userscripts](https://apps.apple.com/kr/app/userscripts/id1463298887)**(만든 이: Justin Wasack)를 설치하고 한 번 엽니다. 처음이면 [열기] 자리에 [받기]가 나옵니다.
+
+   <img src="images/install-1-app.png" width="340" alt="App Store에서 Userscripts를 찾은 화면">
+
 2. **설정 → (앱 →) Safari → 확장 프로그램 → Userscripts**를 켭니다.
 
-   | 1번: 앱 받기 | 2번: Safari 설정 | 2번: Userscripts 켜기 |
-   |:---:|:---:|:---:|
-   | <img src="images/install-1-app.png" width="250" alt="App Store에서 Userscripts를 찾은 화면"> | <img src="images/install-2-safari.png" width="250" alt="Safari 설정의 확장 프로그램 메뉴"> | <img src="images/install-3-extension.png" width="250" alt="확장 프로그램 목록의 Userscripts"> |
+   <img src="images/install-2-safari.png" width="340" alt="Safari 설정의 확장 프로그램 메뉴">
+
+   <img src="images/install-3-extension.png" width="340" alt="확장 프로그램 목록의 Userscripts">
 
 3. 같은 화면의 권한에서 `gjcenter.gjcs.or.kr`을 **허용**으로 바꿉니다. 목록에 없으면 4번까지 한 뒤 예약 사이트에서 물어볼 때 [항상 허용]을 고릅니다.
 4. Safari에서 아래 주소를 엽니다. 글자(코드)가 가득한 화면이 나오면 정상입니다.
@@ -28,9 +31,9 @@ iOS 15.1 이상이 필요합니다. 메뉴 이름은 iOS 버전에 따라 조금
 
 5. 주소창 왼쪽의 **메뉴 버튼**(퍼즐 조각과 줄 모양, iOS에 따라 `가가`)을 누르고, 맨 아래 **Userscripts**를 누릅니다. 설치 화면이 나오면 **[Install]** 을 누릅니다.
 
-   | 5번: 메뉴에서 Userscripts | 5번: 설치 |
-   |:---:|:---:|
-   | <img src="images/install-4-menu.png" width="250" alt="Safari 메뉴 맨 아래의 Userscripts"> | <img src="images/install-5-install.png" width="250" alt="Install Userscript 화면의 Install 버튼"> |
+   <img src="images/install-4-menu.png" width="340" alt="Safari 메뉴 맨 아래의 Userscripts">
+
+   <img src="images/install-5-install.png" width="340" alt="Install Userscript 화면의 Install 버튼">
 
 6. [예약 사이트](https://gjcenter.gjcs.or.kr/fmcs/3?facilities_type=T)를 엽니다. 아래쪽에 **예약 도우미** 화면이 올라오면 설치가 끝났습니다.
 
@@ -64,32 +67,40 @@ iOS 15.1 이상이 필요합니다. 메뉴 이름은 iOS 버전에 따라 조금
 1. 충전기를 연결하고 **저전력 모드를 끕니다.** 전화나 알림이 방해되지 않게 방해금지 모드를 켜 두면 좋습니다.
 2. 예약 사이트에 **로그인**합니다.
 3. 도우미에서 날짜와 시간을 고르고 **[+ 목록에 추가]** 를 누릅니다. 다음 달 날짜는 [오픈 전]으로 표시됩니다.
+
+   <img src="images/1-date.png" width="340" alt="날짜 2월 13일과 2부를 고른 화면">
+
 4. 코트를 **원하는 순서대로** 누릅니다. 목록의 [코트]를 누르면 그 날짜만 다르게 정할 수 있습니다.
+
+   <img src="images/2-court.png" width="340" alt="5번, 6번, 7번 코트를 순서대로 누른 화면">
+
+   코트 버튼의 괄호 안 숫자가 순위입니다. 이 예시는 5번 → 6번 → 7번 → 나머지 코트 순서로 찾습니다.
+
 5. 가장 중요한 날짜를 [↑]로 맨 위에 올립니다. 위부터 차례로 진행합니다.
 6. **[… 09:00까지 대기 후 예약]** 을 누르고 그 화면을 그대로 둡니다. 다른 앱으로 가거나 화면을 잠그면 멈춥니다.
 
-| 3번: 날짜와 시간 | 4번: 코트 순서 | 6번: 대기 시작 |
-|:---:|:---:|:---:|
-| <img src="images/1-date.png" width="250" alt="날짜 2월 13일과 2부를 고른 화면"> | <img src="images/2-court.png" width="250" alt="5번, 6번, 7번 코트를 순서대로 누른 화면"> | <img src="images/3-list.png" width="250" alt="예약 목록과 파란 대기 버튼"> |
+   <img src="images/3-list.png" width="340" alt="예약 목록과 파란 대기 버튼">
 
-코트 버튼의 괄호 안 숫자가 순위입니다. 위 예시는 5번 → 6번 → 7번 → 나머지 코트 순서로 찾습니다.
+   대기를 누르면 위쪽에 남은 시간이 나옵니다. 이 화면을 그대로 두세요.
 
-대기를 누르면 위쪽에 남은 시간이 나옵니다. 이 화면을 그대로 두세요.
-
-<img src="images/4-wait.png" width="250" alt="9시까지 남은 시간이 나오는 대기 화면">
+   <img src="images/4-wait.png" width="340" alt="9시까지 남은 시간이 나오는 대기 화면">
 
 목록은 미리 만들어 둘 수 없습니다. 사이트를 닫았다가 새로 들어오면 비워지므로, 원하는 날짜와 코트를 메모해 두고 당일에 입력하세요.
 
 **09:00**
 
 7. 시간이 체크되고 첫 번째 캡차 칸으로 이동하면 숫자를 넣고 **[다음]** 을 누릅니다.
+
+   <img src="images/5-captcha1.png" width="340" alt="첫 번째 캡차 칸과 파란 다음 버튼">
+
 8. 신청서가 채워지고 두 번째 캡차 칸으로 이동하면 숫자를 넣고 **[예약 신청 (제출)]** 을 누릅니다. **이때 실제로 신청됩니다.**
+
+   <img src="images/6-captcha2.png" width="340" alt="채워진 신청서와 파란 예약 신청 버튼">
+
 9. 다음 일정으로 저절로 넘어갑니다. 7~8번을 되풀이합니다.
 10. 끝나면 결과가 나옵니다. 신청된 일정은 목록에서 빠지고, 신청하지 못한 일정만 남습니다. 사이트의 예약 내역에서도 확인하세요.
 
-| 7번: 첫 번째 캡차 | 8번: 두 번째 캡차 | 10번: 결과 |
-|:---:|:---:|:---:|
-| <img src="images/5-captcha1.png" width="250" alt="첫 번째 캡차 칸과 파란 다음 버튼"> | <img src="images/6-captcha2.png" width="250" alt="채워진 신청서와 파란 예약 신청 버튼"> | <img src="images/7-done.png" width="250" alt="신청 완료 2건 결과 화면"> |
+    <img src="images/7-done.png" width="340" alt="신청 완료 2건 결과 화면">
 
 화면은 예시입니다. 이름, 전화번호, 접수번호는 실제가 아니고, 신청서와 신청 완료 화면의 모양은 실제 사이트와 조금 다릅니다.
 
