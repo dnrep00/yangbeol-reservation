@@ -84,6 +84,10 @@ try {
   await shot('2-court');
   await h('.panel').evaluate((el) => (el.scrollTop = el.scrollHeight));
   await shot('3-list');
+  await p.goto(SITE, { waitUntil: 'domcontentloaded' }); // 새로 들어온 모습
+  await h('#keep').waitFor();
+  await shot('0-ask');
+  await h('#keep').click();
   await h('#real-wait').click();
   await h('.big').waitFor();
   await shot('4-wait');

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         양벌 테니스 예약 도우미 (시험판)
 // @namespace    https://github.com/dnrep00/yangbeol-reservation
-// @version      0.2.3
+// @version      0.2.4
 // @description  예약 사이트에서 빈 코트 찾기, 시간 체크, 신청서 입력을 도와줍니다. 캡차와 제출은 사람이 합니다.
 // @match        https://gjcenter.gjcs.or.kr/*
 // @run-at       document-end
@@ -13,7 +13,7 @@
 
 // - 캡차는 사람이 직접 입력한다. 자동으로 풀지 않는다.
 // - 아이디/비밀번호를 읽거나 저장하지 않는다. 로그인은 사람이 사이트에서 직접 한다.
-// - 저장하는 것은 예약 희망 목록과 인원·목적뿐이고, 이 탭 안에만 남는다. 사이트에 새로 들어오면 비운다.
+// - 저장하는 것은 예약 희망 목록과 인원·목적뿐이고, 이 브라우저 안에만 남는다. 사이트에 새로 들어오면 이어서 쓸지 지울지 묻는다.
 // - 제출은 사람이 캡차를 넣고 버튼을 눌렀을 때만 한 번 한다. 결과가 불확실하면 다시 제출하지 않고 예약 목록부터 확인한다.
 // - 시험 모드에서는 도우미가 연 신청서의 제출을 막는다.
 // - @name은 바꾸지 않는다. Userscripts 앱이 이름으로 같은 스크립트인지 판단한다.
@@ -22,7 +22,7 @@
   if (window.top !== window.self || window.__ybHelper) return;
   window.__ybHelper = true;
 
-  const VERSION = '0.2.3';
+  const VERSION = '0.2.4';
   const CENTER = 'GJCS03';
   const PART = '10';
   const RENT_TYPE = '1001';
@@ -38,16 +38,9 @@
       return d;
     }
   };
-  // 사이트 밖에서 새로 들어오면(주소 입력, 즐겨찾기, 링크) 이전 내용을 비운다.
-  // 로그인하고 돌아오거나 새로고침한 경우, 예약이 진행 중인 경우에는 그대로 둔다.
-  localStorage.removeItem('ybm_cfg'); // 0.2.2까지 쓰던 저장 위치
-  {
-    const entered = performance.getEntriesByType('navigation')[0]?.type === 'navigate' && !document.referrer.startsWith(location.origin);
-    const old = load(sessionStorage, 'ybm_run', null);
-    if (entered && (!old || old.status === 'done')) ['ybm_cfg', 'ybm_run'].forEach((k) => sessionStorage.removeItem(k));
-  }
-  const cfg = Object.assign({ list: [], courts: [], fallback: true, users: 4, purpose: '테니스 운동' }, load(sessionStorage, 'ybm_cfg', {}));
-  const saveCfg = () => sessionStorage.setItem('ybm_cfg', JSON.stringify(cfg));
+  const DEFAULTS = { list: [], courts: [], fallback: true, users: 4, purpose: '테니스 운동' };
+  const cfg = Object.assign({}, DEFAULTS, load(localStorage, 'ybm_cfg', {}));
+  const saveCfg = () => localStorage.setItem('ybm_cfg', JSON.stringify(cfg));
   {
     // 지난 날짜는 목록에서 뺀다
     const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
@@ -59,6 +52,19 @@
   }
   let run = load(sessionStorage, 'ybm_run', null); // 화면이 바뀌어도 이어서 하기 위한 진행 상태
   if (run && Date.now() - run.savedAt > RUN_MAX_AGE) run = null;
+  const clearCfg = () => {
+    Object.assign(cfg, DEFAULTS, { list: [], courts: [] });
+    localStorage.removeItem('ybm_cfg');
+  };
+  // 사이트 밖에서 새로 들어온 경우(주소 입력, 즐겨찾기, 링크)에만 이전 일정을 어떻게 할지 묻는다.
+  // 로그인하고 돌아오거나 새로고침한 경우, 예약이 진행 중인 경우에는 묻지 않는다.
+  // 답하기 전에 다른 화면에 다녀와도 다시 물을 수 있게 표시를 남긴다.
+  if (performance.getEntriesByType('navigation')[0]?.type === 'navigate' && !document.referrer.startsWith(location.origin) && (!run || run.status === 'done')) {
+    run = null;
+    sessionStorage.removeItem('ybm_run');
+    if (cfg.list.length) sessionStorage.setItem('ybm_ask', '1');
+    else clearCfg();
+  }
   const saveRun = () => {
     if (run) sessionStorage.setItem('ybm_run', JSON.stringify({ ...run, savedAt: Date.now() }));
     else sessionStorage.removeItem('ybm_run');
@@ -228,6 +234,7 @@
     input[type=number]{width:72px}
     .li{display:flex;gap:8px;align-items:center;border-top:1px solid #e2e2e2;padding:7px 0}
     .mut{color:#5c5c5c;font-size:13px}.err{color:#a52222}.tag{display:inline-block;white-space:nowrap;background:#fff3d6;color:#7a5200;border-radius:6px;padding:2px 7px;font-size:12px}
+    .tag.no{background:#fbe3e3;color:#a52222}
     button:disabled{opacity:.45}
     .big{font-size:32px;font-weight:600;font-variant-numeric:tabular-nums;text-align:center;margin:8px 0}
     .toast{left:50%;transform:translateX(-50%);top:45%;background:#222;color:#fff;padding:12px 18px;border-radius:10px;font-size:16px;width:max-content;max-width:88vw}
@@ -279,7 +286,52 @@
 
   function fab() {
     ui.innerHTML = '<button class="fab">예약 도우미</button>';
-    $('.fab').onclick = setup;
+    $('.fab').onclick = open;
+  }
+
+  /** 설정 화면을 연다. 새로 들어왔고 이전 일정이 있으면 먼저 어떻게 할지 묻는다 */
+  function open() {
+    if (!sessionStorage.getItem('ybm_ask') || !cfg.list.length) return setup();
+    ui.innerHTML = `<div class="panel">
+      <div class="row" style="margin:0"><h2>이전에 등록한 일정이 있습니다</h2><span class="sp"></span><button class="x" id="close" aria-label="닫기">✕</button></div>
+      ${cfg.list.map((it, i) => `<div class="li"><b>${i + 1}</b><span>${dateLabel(it.date)} ${esc(it.label)}${it.count > 1 ? ` × ${it.count}면` : ''}${isPending(it.date) ? ' <span class="tag">오픈 전</span>' : ''} <span data-closed="${i}"></span></span></div>`).join('')}
+      <div class="mut" style="margin-top:8px">코트 순서: ${courtText(cfg.courts, cfg.fallback)}</div>
+      <div class="row" style="margin-top:14px"><button id="keep" class="pri" style="flex:1">이어서 쓰기</button></div>
+      <div class="row"><button id="clear" style="flex:1">모두 지우고 새로 입력</button></div>
+      <div class="mut" style="margin-top:6px">지워도 사이트에 이미 신청한 예약은 취소되지 않습니다.</div>
+    </div>`;
+    checkClosed();
+    const answer = (clear) => {
+      sessionStorage.removeItem('ybm_ask');
+      if (clear) clearCfg();
+      setup();
+    };
+    $('#close').onclick = fab;
+    $('#keep').onclick = () => answer(false);
+    $('#clear').onclick = () => answer(true);
+  }
+
+  /** 오픈 전이 아닌데 지금 신청을 받지 않는 날짜(예약불가·마감·휴관)를 표시하고, [지금 예약] 건수에서 뺀다 */
+  const closed = new Map(); // 날짜 → 신청 불가 여부. 조회하지 못한 날짜는 넣지 않는다
+  const isOpened = (it) => !isPending(it.date) && it.date >= todayKst() && !closed.get(it.date);
+  function markClosed() {
+    cfg.list.forEach((it, i) => {
+      const el = $(`[data-closed="${i}"]`);
+      if (el) el.innerHTML = !isPending(it.date) && closed.get(it.date) ? '<span class="tag no">신청 불가</span>' : '';
+    });
+    const n = cfg.list.filter(isOpened).length;
+    if ($('#real-now')) $('#real-now').textContent = `이미 열린 날짜 지금 예약 (${n}건)`;
+    for (const id of ['#real-now', '#go', '#wait']) if ($(id)) $(id).disabled = !n;
+  }
+  function checkClosed() {
+    markClosed();
+    const dates = [...new Set(cfg.list.map((it) => it.date))].filter((d) => !isPending(d) && !closed.has(d));
+    dates.forEach(async (d) => {
+      const state = await dayState(d).catch(() => '');
+      if (!state) return;
+      closed.set(d, /예약불가|마감|휴관/.test(state));
+      markClosed();
+    });
   }
 
   /** 이미 신청한 시간이 목록에 있으면 표시한다 (다른 기기에서 신청한 것 포함) */
@@ -296,7 +348,7 @@
     const scroll = $('.panel')?.scrollTop || 0;
     const op = nextOpening();
     const waiting = cfg.list.filter((it) => isPending(it.date)).length;
-    const opened = cfg.list.filter((it) => !isPending(it.date) && it.date >= todayKst()).length;
+    const opened = cfg.list.filter(isOpened).length;
     ui.innerHTML = `<div class="panel">
       <div class="row" style="margin:0"><h2>예약 도우미</h2><span class="mut">${VERSION}</span><span class="sp"></span><button class="x" id="close" aria-label="닫기">✕</button></div>
       <h3>날짜와 시간</h3>
@@ -313,7 +365,7 @@
       <h3>예약 목록 <span class="mut">위부터 차례로 진행</span></h3>
       ${cfg.list
         .map(
-          (it, i) => `<div class="li"><b>${i + 1}</b><span style="flex:1">${dateLabel(it.date)} ${esc(it.label)}${it.count > 1 ? ` × ${it.count}면` : ''}${isPending(it.date) ? ' <span class="tag">오픈 전</span>' : ''} <span data-booked="${i}"></span><br><span class="mut">코트: ${it.courts?.length ? `이 날짜만 ${courtText(it.courts, it.fallback)}` : '기본 순서'}</span></span>
+          (it, i) => `<div class="li"><b>${i + 1}</b><span style="flex:1">${dateLabel(it.date)} ${esc(it.label)}${it.count > 1 ? ` × ${it.count}면` : ''}${isPending(it.date) ? ' <span class="tag">오픈 전</span>' : ''} <span data-closed="${i}"></span> <span data-booked="${i}"></span><br><span class="mut">코트: ${it.courts?.length ? `이 날짜만 ${courtText(it.courts, it.fallback)}` : '기본 순서'}</span></span>
           <button class="x" data-up="${i}" aria-label="위로" ${i ? '' : 'disabled'}>↑</button><button class="x" data-edit="${i}">코트</button><button class="x" data-del="${i}" aria-label="삭제">✕</button></div>
           ${draft.editing === i ? `${courtButtons(it.courts || [], 'data-rc')}<label class="row"><input type="checkbox" id="rfb" style="min-height:0;width:20px;height:20px" ${it.fallback ? 'checked' : ''}> 다 차면 나머지 코트도 시도</label>` : ''}`,
         )
@@ -331,6 +383,7 @@
     on('#date', 'change', (el) => pickDate(el.value));
     on('#count', 'change', (el) => (draft.count = Math.min(12, Math.max(1, Math.round(+el.value) || 1))));
     drawSlots();
+    checkClosed();
     markBooked();
     if (!mine) {
       mine = [];
@@ -384,7 +437,7 @@
       if (draft.date !== date) return;
       if (date < todayKst()) draft.msg = '지난 날짜입니다.';
       else if (state === '휴관일') draft.msg = '휴관일입니다.';
-      else if (state === '예약불가' && !isPending(date)) draft.msg = date.slice(0, 7) > nextOpening().month ? '아직 고를 수 없는 달입니다.' : '예약할 수 없는 날짜입니다.';
+      else if (/예약불가|마감/.test(state) && !isPending(date)) draft.msg = date.slice(0, 7) > nextOpening().month ? '아직 고를 수 없는 달입니다.' : '지금은 신청할 수 없는 날짜입니다. 신청 기간이 아닐 수 있습니다.';
       else if (!slots.length) draft.msg = '이날은 회차 정보가 없습니다.';
       else draft.slots = slots;
     } catch (e) {
@@ -422,7 +475,7 @@
   let starting = false;
   async function start(mode, when) {
     const waitOpen = when === 'open';
-    const list = cfg.list.filter((it) => it.date >= todayKst() && isPending(it.date) === waitOpen);
+    const list = cfg.list.filter((it) => it.date >= todayKst() && (waitOpen ? isPending(it.date) : isOpened(it)));
     if (!list.length || starting) return;
     starting = true;
     try {
@@ -572,7 +625,13 @@
     try {
       if (!(await isLoggedIn())) return needLogin();
       run.login = false;
-      const tables = await Promise.all(u.courts.map((c) => timeTable(u.date, c).catch(() => null)));
+      const [state, ...tables] = await Promise.all([dayState(u.date).catch(() => ''), ...u.courts.map((c) => timeTable(u.date, c).catch(() => null))]);
+      // 시간표는 신청할 수 없는 날에도 빈자리로 나오므로 달력 상태를 함께 본다.
+      // 오픈을 기다린 예약은 날짜마다 조금 늦게 열릴 수 있어 이것으로 건너뛰지 않는다
+      if (!run.openAt && /예약불가|마감|휴관/.test(state)) {
+        record('none', `지금은 신청할 수 없는 날짜 (${state})`);
+        return nextCandidate();
+      }
       if (tables.every((t) => !t)) throw new Error('응답 없음');
       let cand = null;
       u.courts.some((court, i) => {
@@ -962,7 +1021,7 @@
 
   /** 지금 열린 화면과 진행 상태를 보고 이어서 한다 */
   async function resume() {
-    if (!run) return location.pathname.startsWith('/fmcs/3') && !isWritePage() ? setup() : fab();
+    if (!run) return location.pathname.startsWith('/fmcs/3') && !isWritePage() ? open() : fab();
     if (run.status === 'done') return finish();
     if (run.status === 'waiting') return waitStart();
     if (run.stage === 'submitted') return checkSubmitted();
