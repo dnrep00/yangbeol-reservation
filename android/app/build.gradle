@@ -1,0 +1,56 @@
+plugins { id 'com.android.application' }
+
+// 도우미는 아이폰과 같은 파일을 그대로 넣는다. 앱 버전 이름도 도우미 버전을 따른다.
+def helper = rootProject.file('../mobile/yangbeol-helper.user.js')
+def helperVersion = (helper.getText('UTF-8') =~ /@version\s+(\S+)/)[0][1]
+def helperAssets = layout.buildDirectory.dir('generated/helper')
+def copyHelper = tasks.register('copyHelper', Copy) {
+    from helper
+    into helperAssets
+}
+
+// 서명 키는 저장소 밖에 둔다 (환경 변수 YB_KEYSTORE_PROPS 또는 android/keystore.properties)
+def keyFile = file(System.getenv('YB_KEYSTORE_PROPS') ?: rootProject.file('keystore.properties'))
+def keyProps = new Properties()
+if (keyFile.exists()) keyFile.withInputStream { keyProps.load(it) }
+
+android {
+    namespace 'io.github.dnrep00.yangbeol'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    defaultConfig {
+        applicationId 'io.github.dnrep00.yangbeol'
+        minSdk 26
+        targetSdk 36
+        versionCode 1 // 새 APK를 낼 때마다 1씩 올린다
+        versionName helperVersion
+    }
+    signingConfigs {
+        release {
+            if (keyFile.exists()) {
+                storeFile file(keyProps['storeFile'])
+                storePassword keyProps['storePassword']
+                keyAlias keyProps['keyAlias']
+                keyPassword keyProps['storePassword']
+            }
+        }
+    }
+    buildTypes {
+        debug { applicationIdSuffix '.debug' }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (keyFile.exists()) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir helperAssets
+    lint { checkReleaseBuilds false }
+}
+tasks.named('preBuild') { dependsOn copyHelper }
+
+dependencies { implementation 'androidx.webkit:webkit:1.14.0' }

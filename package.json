@@ -14,7 +14,8 @@
     "check": "node src/index.js --check",
     "test": "node --test \"test/*.test.js\"",
     "manual:images": "node scripts/capture-manual.mjs",
-    "mobile:images": "node scripts/capture-mobile.mjs"
+    "mobile:images": "node scripts/capture-mobile.mjs",
+    "android:images": "node scripts/capture-android.mjs"
   },
   "dependencies": {
     "playwright": "^1.66.0"
