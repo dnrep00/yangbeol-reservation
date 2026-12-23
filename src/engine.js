@@ -5,12 +5,12 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { request as pwRequest } from 'playwright';
 import { loadConfig, ROOT } from './config.js';
-import { createApi } from './site.js';
+import { createApi, isClosedState } from './site.js';
 import { describeRequest } from './planner.js';
 import { measureServerOffset, serverNow, sleepUntil } from './scheduler.js';
 import { bookingWindow, fmtKST } from './time.js';
 import {
-  OK_STATUSES, StopError, checkStop, createStopSignal, createBrowserSession,
+  OK_STATUSES, StopError, dropFinished, checkStop, createStopSignal, createBrowserSession,
   expandPlan, loginAndHold, resultRow, runAll,
 } from './flow.js';
 
@@ -119,7 +119,8 @@ export async function createEngine({ log }) {
 
   let signal = null;
   let running = false;
-  let lastResults = null;
+  let starting = false;
+  let lastFailed = []; // 지난 실행에서 다 잡지 못한 요청. 목록 번호가 바뀌어도 맞게 요청 자체를 들고 있는다
 
   function onCtxEvent(type, data) {
     if (type === 'item') {
@@ -162,23 +163,37 @@ export async function createEngine({ log }) {
    * 실행 시작. 설정 파일을 새로 읽는다.
    * mode: 'wait'(다음 오픈까지 기다림) | 'now'(바로 시작)
    */
-  async function start({ mode, dryRun, retryFailed = false }) {
+  async function start(opts) {
+    if (starting) throw new Error('이미 실행을 시작하는 중입니다.');
+    starting = true;
+    try {
+      return await begin(opts);
+    } finally {
+      starting = false;
+    }
+  }
+
+  async function begin({ mode, dryRun, retryFailed = false }) {
     if (running) throw new Error('이미 실행 중입니다. 먼저 중지하세요.');
     if (!['wait', 'now'].includes(mode)) throw new Error('mode는 wait 또는 now');
     if (retryFailed) mode = 'now';
-    const cfg = loadConfig([]);
-    const { settings, account } = cfg;
-    let { requests } = cfg;
+    const { settings, account, requests: fileRequests } = loadConfig([]);
+    const requests = retryFailed ? lastFailed : fileRequests;
     settings.dryRun = !!dryRun;
 
-    if (retryFailed) {
-      const failed = new Set((lastResults || []).filter((r) => !OK_STATUSES.has(r.status)).map((r) => r.reqId));
-      requests = requests.filter((r) => failed.has(r.id));
-      if (!requests.length) throw new Error('다시 시도할 실패 항목이 없습니다.');
-    }
+    if (!requests.length) throw new Error('다시 시도할 실패 항목이 없습니다.');
 
     const win = bookingWindow(serverNow(snap.offset), settings.openAt);
     const { sel, skipped } = selectRequests(requests, mode, settings.dryRun, win);
+    if (mode === 'now') {
+      // 이미 열린 달이라도 지금 신청을 받지 않는 날짜는 뺀다 (조회하지 못하면 그대로 두고 예약 직전에 다시 확인)
+      const states = await Promise.all(
+        sel.map((r) => publicApi.monthState(r.date, '25').then((rows) => rows.find((x) => x.date === r.date)?.state_nm).catch(() => '')),
+      );
+      for (let i = sel.length - 1; i >= 0; i--) {
+        if (isClosedState(states[i])) skipped.push({ req: sel.splice(i, 1)[0], why: `지금은 신청할 수 없는 날짜 (${states[i]})` });
+      }
+    }
     if (!sel.length) {
       const why = skipped.length ? skipped.map((s) => `${s.req.date} ${s.why}`).join(', ') : '예약 목록이 비어 있습니다';
       throw new Error(`실행할 예약이 없습니다: ${why}`);
@@ -258,7 +273,8 @@ export async function createEngine({ log }) {
       log.step('예약 시작');
       const results = await runAll(ctx);
       const rows = results.map((r) => resultRow(r, r.idx));
-      lastResults = rows;
+      lastFailed = sel.filter((q) => results.some((r) => r.req === q && !OK_STATUSES.has(r.status)));
+      dropFinished(ctx, results);
       saveResults(rows);
       const ok = rows.filter((r) => r.status === 'success').length;
       const dry = rows.filter((r) => r.status === 'dry-run').length;

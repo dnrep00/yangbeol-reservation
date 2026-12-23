@@ -8,7 +8,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { exec } from 'node:child_process';
 import {
-  ROOT, CONFIG_DIR, ConfigError, readSettingsFile, readRequestsFile, mergeSettings,
+  ROOT, CONFIG_DIR, ConfigError, readSettingsFile, readRequestsFile, writeRequestsFile, mergeSettings,
   validateSettings, normalizeRequests, hasAccount,
 } from './config.js';
 import { COURTS } from './site.js';
@@ -113,8 +113,7 @@ function saveUiConfig(body) {
   if (requests.length) normalizeRequests(requests, merged.courtPreference); // 형식 검사
 
   writeJson(path.join(CONFIG_DIR, 'settings.json'), JSON.stringify(file, null, 2) + '\n');
-  const lines = requests.map((r) => '  ' + JSON.stringify(r));
-  writeJson(path.join(CONFIG_DIR, 'requests.json'), lines.length ? `[\n${lines.join(',\n')}\n]\n` : '[]\n');
+  writeRequestsFile(requests);
   log.info(`설정 저장: 예약 ${requests.length}건, 기본 코트 순서 ${courtPreference.join(',')}`);
 }
 

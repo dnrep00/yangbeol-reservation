@@ -4,15 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { chromium } from 'playwright';
-import { ROOT } from './config.js';
-import { createApi, timePageUrl, takenKey } from './site.js';
-import { findCandidates, describeRequest } from './planner.js';
+import { ROOT, readRequestsFile, writeRequestsFile } from './config.js';
+import { createApi, timePageUrl, takenKey, isClosedState } from './site.js';
+import { findCandidates, describeRequest, countBooked, removeFinished } from './planner.js';
 import { login, getMemNo } from './auth.js';
 import { installCaptchaHook } from './captcha.js';
 import { reserveOne } from './reserver.js';
 import { sleepUntil, serverNow, waitForOpen } from './scheduler.js';
 
-export const OK_STATUSES = new Set(['success', 'dry-run']);
+export const OK_STATUSES = new Set(['success', 'dry-run', 'booked']);
 
 export class StopError extends Error {
   constructor() {
@@ -127,6 +127,14 @@ export async function reserveForRequest(ctx, req, idx, total) {
   let errors = 0;
   const emitItem = (data) => ctx.emit?.('item', { idx, ...data });
   emitItem({ state: 'active', step: 'search', court: null });
+  // 09:00 오픈을 기다린 예약은 날짜마다 조금 늦게 열릴 수 있어 달력 상태로 건너뛰지 않는다
+  if (ctx.now) {
+    const day = (await ctx.api.monthState(req.date, '25').catch(() => [])).find((x) => x.date === req.date);
+    if (isClosedState(day?.state_nm)) {
+      ctx.log.warn(`[${idx}/${total}] ${describeRequest(req)}: 지금은 신청할 수 없는 날짜 (${day.state_nm})`);
+      return { req, status: 'closed', message: `지금은 신청할 수 없는 날짜 (${day.state_nm})` };
+    }
+  }
   for (let round = 0; round < 12; round++) {
     checkStop(ctx);
     const tables = await fetchTables(ctx.api, req.date, req.courts, ctx.log);
@@ -180,6 +188,50 @@ export async function reserveForRequest(ctx, req, idx, total) {
   return { req, status: 'none', message: '시도 횟수 초과' };
 }
 
+/**
+ * 이미 신청해 둔 면 수를 ctx.booked에 담는다 (중복 예약 방지).
+ * 확인하지 못하면, 바로 시작하는 실행은 멈추고 오픈을 기다리는 실행은 알리고 계속한다.
+ */
+export async function loadBooked(ctx) {
+  ctx.booked = new Map();
+  if (ctx.dryRun) return;
+  try {
+    if (!ctx.memNo) throw new Error('회원번호를 확인하지 못함');
+    const rents = await ctx.api.rentList(ctx.memNo);
+    // "2부"처럼 회차로 적은 요청은 그날 시간표에서 시작 시각을 찾는다
+    const reqs = await Promise.all(
+      ctx.requests.map(async (r) => {
+        if (r.slots.every((s) => s.start)) return r;
+        const table = await ctx.api.timeTable(r.date, '25');
+        return { ...r, slots: r.slots.map((s) => (s.start ? s : { start: table.find((x) => x.time_nm === s.part || String(x.time_nm).startsWith(`${s.part}(`))?.start })) };
+      }),
+    );
+    ctx.booked = countBooked(reqs, rents);
+    for (const r of ctx.requests) if (ctx.booked.get(r.id)) ctx.log.info(`${describeRequest(r)}: 이미 ${ctx.booked.get(r.id)}면을 신청해 두어 그만큼 건너뜁니다.`);
+  } catch (e) {
+    const msg = String(e.message || e).split('\n')[0];
+    if (ctx.now) throw new Error(`이미 신청한 예약을 확인하지 못해 시작하지 않았습니다. 잠시 뒤 다시 시도하세요. (${msg})`);
+    ctx.log.warn(`이미 신청한 예약을 확인하지 못했습니다. 그대로 진행합니다: ${msg}`);
+  }
+}
+
+/** 모두 신청한 항목을 requests.json에서 뺀다. 뺀 건수를 돌려준다 */
+export function dropFinished(ctx, results) {
+  if (ctx.dryRun) return 0;
+  try {
+    const list = readRequestsFile();
+    const left = removeFinished(list, results);
+    if (left.length < list.length) {
+      writeRequestsFile(left);
+      ctx.log.info(`신청을 마친 ${list.length - left.length}건을 예약 목록에서 뺐습니다.`);
+    }
+    return list.length - left.length;
+  } catch (e) {
+    ctx.log.warn(`예약 목록을 정리하지 못했습니다: ${e.message}`);
+    return 0;
+  }
+}
+
 /** 요청 목록을 화면에 보여 줄 순서대로 펼친다 (면 수만큼) */
 export function expandPlan(requests) {
   const plan = [];
@@ -224,7 +276,8 @@ export async function runAll(ctx) {
       }
       let r;
       try {
-        r = await reserveForRequest(ctx, req, idx, total);
+        if (n < (ctx.booked?.get(req.id) || 0)) r = { req, status: 'booked', message: '이미 신청한 예약이 있어 건너뜀' };
+        else r = await reserveForRequest(ctx, req, idx, total);
       } catch (e) {
         if (!(e instanceof StopError)) throw e;
         r = { req, status: 'stopped', message: '중지됨' };
@@ -260,6 +313,8 @@ export async function loginAndHold(ctx, { openAt, offset, now, quiet = false }) 
   await login(ctx);
   ctx.memNo = await getMemNo(page);
   if (!ctx.memNo) log.warn('회원번호를 확인하지 못했습니다. 예약 목록 확인이 동작하지 않을 수 있습니다.');
+  ctx.now = !!now;
+  await loadBooked(ctx);
   ctx.payNotice = await api.payNotice().catch(() => '');
   ctx.emit?.('phase', { phase: 'logged-in' });
 

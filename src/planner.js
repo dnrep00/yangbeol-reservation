@@ -43,6 +43,61 @@ export function findCandidates(req, tablesByCourt, taken = new Set()) {
   return out;
 }
 
+/**
+ * 요청마다 이미 신청해 둔 면 수를 센다 (같은 날짜에 시간이 겹치는 취소되지 않은 예약).
+ * 코트를 직접 고른 요청은 그 코트만 센다. 한 예약을 같은 시간의 두 요청에 겹쳐 세지 않는다.
+ * @param {Array} requests  정규화된 요청 (slots에 start가 있어야 한다)
+ * @param {Array} rents  api.rentList() 결과
+ * @returns {Map<string, number>} 요청 id → 신청해 둔 면 수 (요청한 면 수를 넘지 않음)
+ */
+export function countBooked(requests, rents) {
+  const used = new Set();
+  const out = new Map();
+  for (const req of requests) {
+    const starts = req.slots.map((s) => s.start).filter(Boolean);
+    const places = new Set();
+    for (const v of rents) {
+      if (v.rent_date !== req.date || v.state_cd === '40') continue;
+      if (!req.courtsAny && !req.courts.some((c) => courtToPlace(c) === v.place_cd)) continue;
+      const [from, to] = String(v.rent_time || '').match(/\d{2}:\d{2}/g) || [];
+      if (from && starts.some((st) => st === from || (to && st >= from && st < to))) places.add(v.place_cd);
+    }
+    let n = 0;
+    for (const p of places) {
+      const keys = starts.map((st) => `${req.date}|${st}|${p}`);
+      if (n >= req.count || keys.some((k) => used.has(k))) continue;
+      keys.forEach((k) => used.add(k));
+      n++;
+    }
+    out.set(req.id, n);
+  }
+  return out;
+}
+
+/**
+ * 원하는 면 수를 모두 신청한 항목을 목록에서 뺀다. 일부만 신청한 항목은 그대로 둔다
+ * (면 수는 "모두 몇 면"이라는 뜻이고, 다음 실행 때 이미 신청한 만큼 빼고 시도한다).
+ * @param {Array} list  requests.json 내용
+ * @param {Array} results  runAll() 결과
+ */
+export function removeFinished(list, results) {
+  const need = new Map(); // 원본 항목 → 요청 id별 남은 면 수
+  for (const { req, status } of results) {
+    if (!req.raw) continue;
+    if (!need.has(req.raw)) need.set(req.raw, new Map());
+    const m = need.get(req.raw);
+    if (!m.has(req.id)) m.set(req.id, req.count);
+    if (status === 'success' || status === 'booked') m.set(req.id, m.get(req.id) - 1);
+  }
+  const left = [...list];
+  for (const [raw, m] of need) {
+    if ([...m.values()].some((n) => n > 0)) continue;
+    const i = left.findIndex((r) => JSON.stringify(r) === JSON.stringify(raw));
+    if (i >= 0) left.splice(i, 1);
+  }
+  return left;
+}
+
 /** 요청 항목의 사람이 읽는 설명 */
 export function describeRequest(req) {
   const slots = req.slots.map((s) => s.start || s.part).join('+');

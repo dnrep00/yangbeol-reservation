@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findCandidates } from '../src/planner.js';
+import { findCandidates, countBooked, removeFinished } from '../src/planner.js';
 import { normalizeRequests, parseReqString, ConfigError } from '../src/config.js';
 import { computeOpenAt, openedMonth, fmtKST, parseKST, kstToMs } from '../src/time.js';
 import { classifyMessage } from '../src/reserver.js';
-import { findReservation, takenKey } from '../src/site.js';
+import { findReservation, takenKey, isClosedState } from '../src/site.js';
 
 const day = (overrides = {}) => [
   { time_no: '1031', time_nm: '1부', start: '06:00', end: '08:00', available: true, amount: 55000 },
@@ -101,4 +101,42 @@ test('예약 목록에서 해당 예약 찾기 (취소 건 제외)', () => {
   ];
   assert.equal(findReservation(list, cand).rent_no, '2');
   assert.equal(findReservation(list.slice(0, 1), cand), undefined);
+});
+
+const rent = (place, time, o = {}) => ({ rent_no: 'R', rent_date: '2027-02-13', rent_time: time, place_cd: String(place), state_cd: '10', ...o });
+
+test('이미 신청한 면 수: 취소·다른 날짜·다른 시간은 세지 않고, 이어진 시간은 겹치면 센다', () => {
+  const n = (item, rents) => countBooked(normalizeRequests([{ date: '2027-02-13', ...item }], PREF), rents).get('1');
+  assert.equal(n({ start: '09:00', count: 2 }, [rent(29, '09:00 ~ 11:00')]), 1);
+  assert.equal(n({ start: '09:00' }, [rent(29, '09:00 ~ 11:00'), rent(30, '09:00 ~ 11:00')]), 1);
+  assert.equal(n({ start: '09:00' }, [rent(29, '09:00 ~ 11:00', { state_cd: '40' })]), 0);
+  assert.equal(n({ start: '09:00' }, [rent(29, '09:00 ~ 11:00', { rent_date: '2027-02-20' })]), 0);
+  assert.equal(n({ start: '11:00' }, [rent(29, '09:00 ~ 11:00')]), 0);
+  assert.equal(n({ start: ['09:00', '11:00'] }, [rent(29, '09:00 ~ 13:00')]), 1);
+  assert.equal(n({ start: '11:00' }, [rent(29, '09:00 ~ 13:00')]), 1);
+  assert.equal(n({ start: '09:00', courts: [6] }, [rent(29, '09:00 ~ 11:00')]), 0);
+});
+
+test('같은 시간 요청이 둘이면 예약 하나를 한 번만 센다', () => {
+  const reqs = normalizeRequests([{ date: '2027-02-13', start: '09:00' }, { date: '2027-02-13', start: '09:00' }], PREF);
+  assert.deepEqual([...countBooked(reqs, [rent(29, '09:00 ~ 11:00')]).values()], [1, 0]);
+});
+
+test('원하는 면 수를 모두 신청한 항목만 목록에서 뺀다', () => {
+  const list = [
+    { date: '2027-02-13', start: '09:00', count: 2 },
+    { date: '2027-02-14', start: '09:00', count: 2 },
+    { date: '2027-02-20', start: '09:00' },
+    { date: '2027-02-21', start: ['09:00', '13:00'], sameCourt: false },
+  ];
+  const reqs = normalizeRequests(list, PREF);
+  const r = (i, status) => ({ req: reqs[i], status });
+  const file = JSON.parse(JSON.stringify(list));
+  const left = removeFinished(file, [r(0, 'booked'), r(0, 'success'), r(1, 'success'), r(1, 'none'), r(2, 'dry-run'), r(3, 'success'), r(4, 'none')]);
+  assert.deepEqual(left.map((x) => x.date), ['2027-02-14', '2027-02-20', '2027-02-21']);
+  assert.equal(left[0].count, 2);
+});
+
+test('신청을 받지 않는 달력 상태', () => {
+  assert.deepEqual(['예약불가', '마감', '휴관일', '예약가능', '예약완료', undefined].map(isClosedState), [true, true, true, false, false, false]);
 });

@@ -125,10 +125,18 @@ function monthKind(ym) {
   if (ym === S.win.targetMonth) return 'target';
   return 'open';
 }
+const isClosed = (date) => date >= S.win.today && monthKind(date.slice(0, 7)) === 'open' && /예약불가|마감|휴관/.test(S.months[date.slice(0, 7)]?.[date] || '');
+/** 목록에 있는 날짜의 달력 상태를 불러온다. fresh면 이미 불러온 달도 다시 조회 */
+async function loadListMonths(fresh = false) {
+  const yms = [...new Set(S.cfg.requests.map((r) => r.date).filter((d) => d >= S.win.today).map((d) => d.slice(0, 7)))].filter((ym) => monthKind(ym) === 'open');
+  if (fresh) yms.forEach((ym) => delete S.months[ym]);
+  await Promise.all(yms.map((ym) => loadMonth(ym).catch(() => null)));
+}
 function rowWarning(r) {
   if (!S.win) return '';
   if (r.date < S.win.today) return '지난 날짜입니다. 실행할 때 빠집니다.';
   const k = monthKind(r.date.slice(0, 7));
+  if (isClosed(r.date)) return '지금은 사이트가 신청을 받지 않는 날짜입니다. [지금 예약 시작]에서도 빠집니다.';
   if (k === 'open') return '이미 열린 달이라 자동 대기에서는 빠지고, [지금 예약 시작]으로만 시도됩니다.';
   if (k === 'future') return '아직 열리지 않는 달입니다. 다음 오픈 뒤에 다시 시도하세요.';
   return '';
@@ -227,7 +235,7 @@ function renderSetup() {
     const st = mstate[date];
     const off = date < w.today || st === '휴관일' || kind === 'future';
     const cls = ['day', off ? 'off' : '', S.selected.has(date) ? 'sel' : '', inList.has(date) ? 'inlist' : ''].filter(Boolean).join(' ');
-    const title = st === '휴관일' ? '휴관일' : date < w.today ? '지난 날짜' : inList.has(date) ? '목록에 있음' : '';
+    const title = st === '휴관일' ? '휴관일' : date < w.today ? '지난 날짜' : isClosed(date) ? '신청 불가 (지금 신청을 받지 않음)' : inList.has(date) ? '목록에 있음' : '';
     cells += `<button class="${cls}" data-day="${date}" ${off ? 'disabled' : ''} title="${title}">${d}</button>`;
   }
   const openK = kst(w.nextOpenAt);
@@ -267,7 +275,7 @@ function renderSetup() {
         <span class="grip" title="끌어서 순서 변경" aria-hidden="true">⋮⋮</span>
         <span class="c-idx">${i + 1}</span>
         <span class="c-date">${dateLabel(r.date)}</span>
-        <span class="c-slot">${esc(slotLabel(r.date, startsOf(r)))}</span>
+        <span class="c-slot">${esc(slotLabel(r.date, startsOf(r)))}${isClosed(r.date) ? ' <span class="pill bad">신청 불가</span>' : ''}</span>
         <span class="c-courts">${esc(rowCourtsText(r))} · ${r.count || 1}면</span>
         <button class="sm" data-edit="${r._id}">${editing ? '접기' : '코트 변경'}</button>
         <button class="icon" data-del="${i}" aria-label="${dateLabel(r.date)} 삭제">✕</button>
@@ -374,12 +382,14 @@ function resultPill(r) {
     error: ['bad', '오류'],
     stopped: ['idle', '중지됨'],
     skipped: ['idle', '건너뜀'],
+    booked: ['ok', '이미 신청함'],
+    closed: ['bad', '신청 불가'],
   };
   const [cls, text] = map[r.status] || ['idle', r.status];
   return `<span class="pill ${cls}" title="${esc(r.message || '')}">${esc(text)}</span>`;
 }
 function bars(it) {
-  const k = it?.state === 'done' ? (['success', 'dry-run'].includes(it.result?.status) ? 4 : -1) : STEPS.indexOf(it?.step);
+  const k = it?.state === 'done' ? (['success', 'dry-run', 'booked'].includes(it.result?.status) ? 4 : -1) : STEPS.indexOf(it?.step);
   return `<span class="bars">${STEPS.map((_, i) => `<span class="${i < k ? 'done' : i === k ? 'now' : ''}"></span>`).join('')}</span>`;
 }
 
@@ -488,7 +498,7 @@ function renderDone() {
   const e = S.eng;
   const rows = e.results || [];
   const ok = rows.filter((r) => r.status === 'success');
-  const failed = rows.filter((r) => !['success', 'dry-run'].includes(r.status));
+  const failed = rows.filter((r) => !['success', 'dry-run', 'booked'].includes(r.status));
   const body = rows
     .map((r) => {
       const deadline =
@@ -602,8 +612,9 @@ async function startRun(mode, dryRun, retryFailed = false) {
   if (!retryFailed) {
     if (!S.cfg.requests.length) return setMsg('예약 목록이 비어 있습니다.');
     if (!dryRun && mode === 'now') {
-      const n = S.cfg.requests.filter((r) => r.date >= S.win.today && monthKind(r.date.slice(0, 7)) === 'open').length;
-      if (!n) return setMsg('지금 예약할 수 있는(이미 열린 달) 날짜가 목록에 없습니다. 다음 오픈 달은 [예약 대기 시작]을 쓰세요.');
+      await loadListMonths(true);
+      const n = S.cfg.requests.filter((r) => r.date >= S.win.today && monthKind(r.date.slice(0, 7)) === 'open' && !isClosed(r.date)).length;
+      if (!n) return setMsg('지금 예약할 수 있는(이미 열린 달이고 신청을 받는) 날짜가 목록에 없습니다. 다음 오픈 달은 [예약 대기 시작]을 쓰세요.');
       if (!confirm(`이미 열린 달 ${n}건을 지금 실제로 예약합니다. 진행할까요?`)) return;
     }
   }
@@ -619,6 +630,16 @@ async function startRun(mode, dryRun, retryFailed = false) {
     setMsg(e.message);
   } finally {
     S.busy = false;
+  }
+}
+
+/** 실행이 끝나면 신청을 마친 항목이 빠진 목록을 다시 읽는다 */
+async function reloadList() {
+  try {
+    adoptConfig(await api('/api/config'));
+    if (currentView() === 'setup') render();
+  } catch (e) {
+    setMsg(`예약 목록을 다시 읽지 못했습니다. 새로고침하세요: ${e.message}`);
   }
 }
 
@@ -650,6 +671,7 @@ async function addSelected() {
     added++;
   }
   S.selected.clear();
+  loadListMonths().then(() => currentView() === 'setup' && render());
   setMsg(skipped.length ? `${added}일 추가. 빠진 날짜: ${skipped.join(', ')}` : `${added}일을 목록에 추가했습니다. [저장]을 누르면 반영됩니다.`, skipped.length ? 'err' : 'ok');
   render();
 }
@@ -851,7 +873,10 @@ function connect() {
     const before = currentView();
     const prevStatus = S.eng?.status;
     S.eng = { ...S.eng, ...JSON.parse(e.data) };
-    if (prevStatus !== S.eng.status && ['done', 'stopped'].includes(S.eng.status)) S.doneDismissed = false;
+    if (prevStatus !== S.eng.status && ['done', 'stopped'].includes(S.eng.status)) {
+      S.doneDismissed = false;
+      if (!S.eng.dryRun) reloadList();
+    }
     if (before !== currentView() || currentView() !== 'setup') render();
   });
   es.addEventListener('item', (e) => {
@@ -893,6 +918,7 @@ async function init() {
     connect();
     render();
     loadMonth(S.viewMonth).then(render).catch((e) => setMsg(`달력 조회 실패: ${e.message}`));
+    loadListMonths().then(() => currentView() === 'setup' && render());
     // 목록에 있는 날짜의 회차(이름·금액) 미리 불러오기
     const dates = [...new Set(cfg.requests.map((r) => r.date))].filter((d) => d >= win.today);
     Promise.all(dates.map((d) => loadSlots(d).catch(() => null))).then(() => currentView() === 'setup' && render());

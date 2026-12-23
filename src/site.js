@@ -136,3 +136,6 @@ export function findReservation(list, cand) {
       String(v.rent_time || '').startsWith(cand.start),
   );
 }
+
+/** 지금 신청을 받지 않는 날의 달력 상태. 시간표는 이런 날에도 빈자리로 나온다 */
+export const isClosedState = (state) => /예약불가|마감|휴관/.test(state || '');

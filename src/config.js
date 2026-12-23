@@ -131,7 +131,7 @@ export function normalizeRequests(list, courtPreference) {
     const sameCourt = item.sameCourt !== false;
     const groups = sameCourt ? [slots] : slots.map((s) => [s]);
     groups.forEach((g, gi) => {
-      out.push({ id: groups.length > 1 ? `${i + 1}.${gi + 1}` : String(i + 1), date: item.date, slots: g, courts, courtsAny, count });
+      out.push({ id: groups.length > 1 ? `${i + 1}.${gi + 1}` : String(i + 1), date: item.date, slots: g, courts, courtsAny, count, raw: item });
     });
   });
   return out;
@@ -156,6 +156,14 @@ export function validateSettings(s) {
 export const readSettingsFile = () => readJson(path.join(CONFIG_DIR, 'settings.json'), { required: false }) || {};
 /** requests.json 파일 내용 그대로 (없으면 빈 배열) */
 export const readRequestsFile = () => readJson(path.join(CONFIG_DIR, 'requests.json'), { required: false }) || [];
+
+/** requests.json 저장 (한 줄에 한 건). 쓰다가 멈춰도 원본이 깨지지 않게 임시 파일을 거친다 */
+export function writeRequestsFile(list) {
+  const file = path.join(CONFIG_DIR, 'requests.json');
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, list.length ? `[\n${list.map((r) => '  ' + JSON.stringify(r)).join(',\n')}\n]\n` : '[]\n');
+  fs.renameSync(tmp, file);
+}
 
 export function mergeSettings(fileSettings) {
   return {

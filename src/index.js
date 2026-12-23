@@ -10,7 +10,7 @@ import { login, getMemNo } from './auth.js';
 import { createTerminal } from './captcha.js';
 import { measureServerOffset, sleepUntil, serverNow } from './scheduler.js';
 import { computeOpenAt, openedMonth, fmtKST } from './time.js';
-import { createBrowserSession, fetchTables, runAll, loginAndHold, resultRow } from './flow.js';
+import { createBrowserSession, fetchTables, runAll, loginAndHold, resultRow, dropFinished, OK_STATUSES } from './flow.js';
 
 const HELP = `
 양벌 테니스 돔 예약 도우미
@@ -140,7 +140,8 @@ async function main() {
       log.step('예약 시작');
       const results = await runAll(ctx);
       printSummary(results, ctx);
-      if (results.some((r) => r.status !== 'success' && r.status !== 'dry-run')) exitCode = 1;
+      if (!args.reqs.length) dropFinished(ctx, results);
+      if (results.some((r) => !OK_STATUSES.has(r.status))) exitCode = 1;
     }
   } catch (e) {
     log.error(`중단: ${e.stack || e.message}`);
